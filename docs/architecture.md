@@ -4,29 +4,36 @@
 
 | Crate | Responsibility |
 | --- | --- |
-| `openlab-app` | M0 native audio-check window. Owns user interaction and the operation handle. |
-| `openlab-engine` | WASAPI adapter, capture queue, audition path and diagnostic binary. |
-| `openlab-project` | Bounded WAV ingest and checkpointed recording I/O. Project manifest and recovery will live here. |
+| `openlab-app` | Native project studio, timeline, file dialogs and the legacy audio-check mode. Owns user input and operation handles. |
+| `openlab-engine` | WASAPI adapter, bounded capture and playback queues, shared block mixer, WAV export and diagnostic binary. |
+| `openlab-project` | Versioned JSON manifest, autosave snapshots, portable disk assets, streamed WAV reads and checkpointed recording I/O. |
 | `openlab-host` | Separate plugin probe supervisor and disposable worker processes. |
 | `openlab-testkit` | Deterministic signals and measurements shared with the tests and diagnostic. |
-| `openlab-core` | Planned domain model, frame transport, tempo map and edit commands. |
+| `openlab-core` | Session, track, clip, asset and sample-frame domain types. Tempo map and full command history remain pending. |
 | `openlab-dsp` | Planned stock processors and signal analysis. |
 | `openlab-midi` | Planned events, hardware and SMF. |
 | `openlab-tools` | Planned cancellable offline jobs and optional model workers. |
 | `openlab-library` | Planned presets, packs and migration transforms. |
 
-The renderer uses eframe/egui with the measured OpenGL backend by default. A Direct3D 12 build is available for comparison. Rust handles the audio path through CPAL/WASAPI shared mode. M0 uses the Windows default endpoint mix formats and exposes an explicit loopback test through the diagnostic CLI. The UI uses the specification's dark palette and an original provisional play/waveform mark. The production brand assets and name review remain release work.
+The renderer uses eframe/egui with the measured OpenGL backend by default. A Direct3D 12 build is available for comparison. Rust handles the audio path through CPAL/WASAPI shared mode with Windows default input and output formats. The diagnostic CLI retains explicit loopback tests. The UI uses the specification's dark palette and an original provisional play/waveform mark. The production brand assets and name review remain release work.
 
 ## Audio ownership
 
 ```
-Windows default input -> CPAL callback -> bounded SPSC queue -> writer/control worker -> new WAV
-WAV -> worker loads bounded audition buffer -> CPAL callback -> Windows default output
+Windows default input -> CPAL callback -> bounded SPSC queue -> writer worker -> Media WAV
+Session snapshot + WAV readers -> block mixer -> bounded SPSC queue -> CPAL callback -> output
+Session snapshot + WAV readers -> block mixer -> new stereo WAV
 ```
 
-The callback converts or maps complete frames, updates atomic counters and publishes samples to the SPSC queue. It performs no project I/O, allocation, locks, logging, UI work or waits. A control/IO worker owns the stream handle, polls stop and failure flags, and checkpoints the WAV header and buffered data roughly once a second. A failed stream, queue overflow or disk error returns a diagnostic and identifies the file for inspection. Queue overflow stops capture at the first missing frame to avoid silently splicing time. The worker joins the WASAPI stream before draining and finalizing remaining frames. The audition path reads at most 30 seconds before starting playback and writes to the output callback's buffer directly.
+The callback converts or maps complete frames and updates atomic counters. It performs no project I/O, allocation, locks, logging, UI work or waits. The capture worker owns the stream and checkpoints the WAV header and buffered data roughly once a second. A failed capture, queue overflow or disk error returns a diagnostic and preserves the checkpointed file where possible. The worker joins the WASAPI stream before draining and finalizing remaining frames.
 
-For M1 and later, move transport and edit commands into the domain crate. The control thread validates routing, compiles an ordered graph with preallocated buffers and swaps graphs at block boundaries. Ownership of retired graphs moves back to the control thread for destruction. Disk workers use bounded read-ahead and capture queues. Realtime and offline rendering use the same compiled graph with independent state. MIDI and automation events carry in-block sample offsets. Latency/drift and device-loss handling remain gating work before calibrated overdubbing. Plugin processing and analysis workers will have distinct lifecycle and scheduling budgets.
+The bounded playback worker reads WAVs in 1,024-frame blocks and fills about 250 ms of read-ahead at typical device rates. The callback reports submitted frames for the playhead. Playback stops with a diagnostic if the queue goes empty before the end. The offline writer calls the same mixer and retains float headroom. A Windows output device clamps samples to its full-scale range. The session uses a `u64` sample position and a common sample rate. A validated converter and independently clocked overdubbing remain pending.
+
+## Project persistence
+
+See [ADR 0003](adr/0003-frame-timeline-and-recovery.md) for the schema, autosave, media ownership and native file workflow. The UI snapshots small manifest edits synchronously. Audio capture, import copying, file streaming and mixdown run on workers. The studio allows one active operation while an audio or file worker owns a project snapshot.
+
+For a later processing graph, the control thread will validate routing and compile an ordered graph with preallocated buffers. Graph swaps occur at block boundaries, with retired graph ownership moving back to the control thread for destruction. MIDI and automation events carry in-block sample offsets. Plugin processing and analysis workers will have distinct lifecycle and scheduling budgets.
 
 ## Plugin boundary
 

@@ -38,7 +38,7 @@ function Invoke-Button([Diagnostics.Process]$App, [string]$Name) {
 }
 
 Write-Host 'Recording briefly from the default input and replaying the resulting WAV.'
-$process = Start-Process -FilePath $binary -WorkingDirectory $directory -PassThru
+$process = Start-Process -FilePath $binary -ArgumentList '--audio-check' -WorkingDirectory $directory -PassThru
 try {
     $null = Wait-ForName $process 'Ready'
     Invoke-Button $process Record

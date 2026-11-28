@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/openlab-app", "crates/openlab-engine", "crates/openlab-host", "crates/openlab-project", "crates/openlab-testkit"]
+members = ["crates/openlab-app", "crates/openlab-core", "crates/openlab-engine", "crates/openlab-host", "crates/openlab-project", "crates/openlab-testkit"]
 
 [workspace.package]
 version = "0.0.1"
@@ -13,6 +13,11 @@ anyhow = "=1.0.105"
 cpal = "=0.18.1"
 hound = "=3.5.1"
 rtrb = "=0.4.1"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tempfile = "=3.27.0"
+uuid = { version = "=1.29.3", features = ["serde", "v4"] }
+openlab-core = { path = "crates/openlab-core" }
 openlab-engine = { path = "crates/openlab-engine" }
 openlab-project = { path = "crates/openlab-project" }
 openlab-testkit = { path = "crates/openlab-testkit" }

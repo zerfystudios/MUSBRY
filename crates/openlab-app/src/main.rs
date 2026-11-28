@@ -3,6 +3,9 @@
 #[cfg(not(any(feature = "renderer-glow", feature = "renderer-wgpu")))]
 compile_error!("Enable renderer-glow or renderer-wgpu for the native app");
 
+mod studio;
+mod timeline;
+
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
 use openlab_engine::{CaptureOptions, Input, MAX_SECONDS, Operation, Report};
 use std::{
@@ -26,19 +29,35 @@ const RENDERER: eframe::Renderer = eframe::Renderer::Wgpu;
 const RENDERER: eframe::Renderer = eframe::Renderer::Glow;
 
 fn main() -> eframe::Result {
+    let argument = std::env::args_os().nth(1);
+    let audio_check = argument.as_deref() == Some(std::ffi::OsStr::new("--audio-check"));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([640.0, 500.0])
-            .with_min_inner_size([430.0, 390.0]),
+        viewport: if audio_check {
+            egui::ViewportBuilder::default()
+                .with_inner_size([640.0, 500.0])
+                .with_min_inner_size([430.0, 390.0])
+        } else {
+            egui::ViewportBuilder::default()
+                .with_inner_size([1120.0, 720.0])
+                .with_min_inner_size([720.0, 520.0])
+        },
         renderer: RENDERER,
         ..Default::default()
     };
     eframe::run_native(
-        "OpenLab — Audio Check",
+        if audio_check {
+            "OpenLab — Audio Check"
+        } else {
+            "OpenLab"
+        },
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             theme(&cc.egui_ctx);
-            Ok(Box::new(AudioCheck::new()))
+            if audio_check {
+                Ok(Box::new(AudioCheck::new()))
+            } else {
+                Ok(Box::new(studio::Studio::new(argument.map(PathBuf::from))))
+            }
         }),
     )
 }

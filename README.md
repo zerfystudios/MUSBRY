@@ -2,7 +2,7 @@
 
 **Music without limits.**
 
-OpenLab is a Windows-first, native Rust digital audio workstation in development. This Milestone 0 build is an audio check for the recording and playback foundation.
+OpenLab is a Windows-first, native Rust digital audio workstation in development. The Milestone 1 studio can record or import WAV clips, arrange them on a timeline, save and recover a portable project, and export a stereo WAV.
 
 ## Build on Windows x64
 
@@ -13,6 +13,15 @@ cargo build --release --workspace --locked
 .\target\release\openlab.exe
 ```
 
-Select a duration and click **Record**. OpenLab uses the Windows default input and creates a new 32-bit float WAV under `recordings/` in the working directory. **Stop** ends a recording early. **Play** auditions the saved WAV through the default output. You can also enter the path to an existing short mono or stereo WAV at the default output's sample rate.
+## First project
 
-The [development checklist](docs/milestones.md) lists what's been verified and what remains open. See the [requirements index](docs/requirements.md), [architecture](docs/architecture.md), [dependency evaluation](docs/dependencies.md), and [validation instructions](docs/m0-validation.md).
+1. Click **New project** and choose a name and location. OpenLab creates a folder with a `.openlab` extension. To reopen it, choose `Project.openlab` inside that folder.
+2. Click **Record**, then **Stop** to keep the take. **Import WAV** copies a mono or stereo WAV into a new track. Click the time ruler to set the playhead.
+3. Drag clips to position them. Select a track to adjust its gain and use **Mute** to silence it. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
+4. Click **Save** or press **Ctrl+S**. **Export WAV** creates a new stereo float32 WAV from frame zero through the end of the arrangement.
+
+This build uses the Windows default audio devices. The project starts at the default output rate, with a 48 kHz fallback for offline work. WAVs and active devices must use the project rate. OpenLab flags a rate mismatch before adding a clip. After an interrupted session, the app can open a newer autosave for review and offer a **Recover take** button for readable recordings outside the manifest.
+
+Run `openlab.exe --audio-check` to open the original standalone device diagnostic.
+
+The [development checklist](docs/milestones.md) lists what's been verified and what remains open. See the [requirements index](docs/requirements.md), [architecture](docs/architecture.md), [dependency evaluation](docs/dependencies.md), and [studio validation report](docs/m1-validation.md).

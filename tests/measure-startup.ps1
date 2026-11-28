@@ -1,6 +1,7 @@
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [ValidateRange(1, 20)][int]$Runs = 3
+    [ValidateRange(1, 20)][int]$Runs = 3,
+    [switch]$Studio
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,7 +12,9 @@ $label = [System.Windows.Automation.PropertyCondition]::new(
 )
 for ($run = 1; $run -le $Runs; $run++) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $process = Start-Process -FilePath $binary -PassThru
+    $startup = @{ FilePath = $binary; PassThru = $true }
+    if (!$Studio) { $startup.ArgumentList = '--audio-check' }
+    $process = Start-Process @startup
     try {
         $root = $null
         while ($timer.Elapsed.TotalSeconds -lt 10) {

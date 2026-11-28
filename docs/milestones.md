@@ -16,6 +16,18 @@
 - [ ] Validate an intentional music or speech recording and a cabled interface round-trip on reference hardware. Capture hardware, driver, sample rates, negotiated buffer sizes and listening notes. The local USB microphone smoke test is recorded in the validation report.
 - [ ] Review MSRV, renderer, exclusive/ASIO distribution route, host isolation, core license and proposed plugin exception before making release decisions.
 
+## M1 — Internal recording studio
+
+- [x] Add sample-frame session, track, clip and asset types.
+- [x] Build the native studio with project creation, opening, recording, WAV import, basic arrangement, gain, mute and WAV mixdown.
+- [x] Copy imported audio into the project, checkpoint recordings and stream WAV playback from disk.
+- [x] Share block mixing between realtime and offline paths and verify sample-frame offsets in exported audio.
+- [x] Add atomic manifest replacement, edit autosaves, single-writer protection and a way to adopt readable interrupted takes.
+- [x] Verify the release build through the accessible studio controls and document the result.
+- [ ] Add audited sample-rate conversion, device and latency configuration and calibrated simultaneous playback/capture.
+- [ ] Add waveform caches, longer fault and recovery runs, version migration and backup policy.
+- [ ] Exercise a two-hour asset, the 30-minute reference workload and G1/G2 hardware and failure gates.
+
 ## Milestone backlog
 
 | Milestone | Exit evidence to collect |

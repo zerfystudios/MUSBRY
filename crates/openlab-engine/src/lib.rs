@@ -1,10 +1,13 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+mod mix;
 mod playback;
 
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
+pub use mix::{ExportReport, export_wav};
+use openlab_project::Timeline;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -91,28 +94,46 @@ impl StreamStats {
 
 pub struct Operation {
     stop: Arc<AtomicBool>,
+    stats: Arc<StreamStats>,
     worker: Option<JoinHandle<Result<Report>>>,
 }
 
 impl Operation {
-    fn start(job: impl FnOnce(Arc<AtomicBool>) -> Result<Report> + Send + 'static) -> Result<Self> {
+    fn start(
+        job: impl FnOnce(Arc<AtomicBool>, Arc<StreamStats>) -> Result<Report> + Send + 'static,
+    ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(StreamStats::default());
         let worker_stop = Arc::clone(&stop);
+        let worker_stats = Arc::clone(&stats);
         let worker = thread::Builder::new()
             .name("openlab-audio-control".into())
-            .spawn(move || job(worker_stop))?;
+            .spawn(move || job(worker_stop, worker_stats))?;
         Ok(Self {
             stop,
+            stats,
             worker: Some(worker),
         })
     }
 
     pub fn record(path: PathBuf, options: CaptureOptions) -> Result<Self> {
-        Self::start(move |stop| capture::record(path, options, stop))
+        Self::start(move |stop, stats| capture::record(path, options, None, stop, stats))
+    }
+
+    pub fn record_at_rate(path: PathBuf, options: CaptureOptions, rate: u32) -> Result<Self> {
+        Self::start(move |stop, stats| capture::record(path, options, Some(rate), stop, stats))
     }
 
     pub fn play(path: PathBuf) -> Result<Self> {
-        Self::start(move |stop| playback::play(path, stop))
+        Self::start(move |stop, stats| playback::play_file(path, stop, stats))
+    }
+
+    pub fn play_timeline(path: PathBuf, timeline: Timeline) -> Result<Self> {
+        Self::start(move |stop, stats| playback::play(path, timeline, stop, stats))
+    }
+
+    pub fn frames(&self) -> u64 {
+        self.stats.frames.load(Relaxed)
     }
 
     pub fn stop(&self) {

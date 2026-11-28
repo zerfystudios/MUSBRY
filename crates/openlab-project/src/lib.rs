@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod session;
+mod stream;
+
+pub use session::{AssetTarget, OpenedProject, Project, RenderClip, Timeline};
+pub use stream::{WavInfo, WavInput};
+
 use anyhow::{Context, Result, ensure};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use std::{
@@ -70,6 +76,11 @@ impl RecordingWav {
             .create_new(true)
             .open(path)
             .with_context(|| format!("Create a new WAV at {}", path.display()))?;
+        Self::from_file(file, sample_rate, channels)
+    }
+
+    pub fn from_file(file: File, sample_rate: u32, channels: u16) -> Result<Self> {
+        validate_format(sample_rate, channels)?;
         let sync_handle = file.try_clone()?;
         let writer = WavWriter::new(
             BufWriter::new(file),

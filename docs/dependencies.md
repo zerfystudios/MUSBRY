@@ -15,3 +15,12 @@
 OpenLab's proposed core license is AGPL-3.0-or-later. Final selection and any commercial plugin exception require owner/legal review before repository publication. The public release also needs a dependency notice report/SBOM, font and asset attribution, trademark clearance, contribution and security policies, and reproducible signed packaging. The M0 source tree is local.
 
 `deny.toml` checks RustSec advisories and an allowlist of upstream dependency licenses for Windows x64. This gate covers the locked Cargo graph. Release review also covers bundled content, provenance, and third-party obligations. The initial audit caught RustSec advisory [RUSTSEC-2026-0190](https://rustsec.org/advisories/RUSTSEC-2026-0190.html) on anyhow 1.0.102. The workspace upgraded to 1.0.105.
+
+## M1 additions
+
+| Dependency | Use |
+| --- | --- |
+| Serde 1.0.229, serde_json 1.0.154 | Versioned, validated, size-limited JSON manifests. [Serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json). |
+| UUID 1.29.3 | Anonymous project, track, clip and owned asset IDs. [UUID](https://github.com/uuid-rs/uuid). |
+| tempfile 3.27.0 | Sync staged files on the target volume, replace manifests atomically and publish new WAVs without clobbering an existing file. [tempfile](https://github.com/Stebalien/tempfile). |
+| rfd 0.17.2 | Native Windows open and save dialogs with window ownership and no default backend features. MIT. [rfd](https://github.com/PolyMeilex/rfd). |

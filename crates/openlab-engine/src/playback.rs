@@ -1,31 +1,70 @@
 use super::*;
 use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
-use openlab_project::Wave;
+use mix::{BLOCK, Mixer};
+use openlab_project::{RenderClip, WavInput};
+use rtrb::{Consumer, Producer, RingBuffer};
 use std::time::Instant;
 
-pub(super) fn play(path: PathBuf, stop: Arc<AtomicBool>) -> Result<Report> {
-    let wave = Arc::new(Wave::read(&path)?);
+pub(super) fn play_file(
+    path: PathBuf,
+    stop: Arc<AtomicBool>,
+    stats: Arc<StreamStats>,
+) -> Result<Report> {
+    let info = WavInput::open(&path)?.info();
+    let timeline = Timeline {
+        sample_rate: info.sample_rate,
+        start: 0,
+        end: info.frames,
+        clips: vec![RenderClip {
+            path: path.clone(),
+            start: 0,
+            frames: info.frames,
+            channels: info.channels,
+            gain: 1.0,
+        }],
+    };
+    play(path, timeline, stop, stats)
+}
+
+pub(super) fn play(
+    path: PathBuf,
+    timeline: Timeline,
+    stop: Arc<AtomicBool>,
+    stats: Arc<StreamStats>,
+) -> Result<Report> {
     let device = cpal::default_host()
         .default_output_device()
         .context("No default audio output")?;
     let spec = device.default_output_config()?;
     ensure!(
-        wave.sample_rate == spec.sample_rate(),
-        "WAV is {} Hz and the Windows output is {} Hz. Choose a matching Windows output format.",
-        wave.sample_rate,
+        timeline.sample_rate == spec.sample_rate(),
+        "Audio is {} Hz and the Windows output is {} Hz. Choose a matching Windows output format.",
+        timeline.sample_rate,
         spec.sample_rate()
     );
-    let stats = Arc::new(StreamStats::default());
+    let mut mixer = Mixer::open(timeline)?;
+    let (mut producer, consumer) = RingBuffer::new((mixer.rate as usize / 4).max(2 * BLOCK));
     let drain_ns = Arc::new(AtomicU64::new(0));
+    let underrun = Arc::new(AtomicBool::new(false));
     let config = spec.config();
-    let stream = open_output(&device, &spec, &wave, &stats, &drain_ns)?;
+    let source = OutputFeed {
+        consumer,
+        length: mixer.length(),
+        stats: Arc::clone(&stats),
+        underrun: Arc::clone(&underrun),
+        drain_ns: Arc::clone(&drain_ns),
+    };
+    let mut ready = false;
+    refill(&mut mixer, &mut producer, &mut ready)?;
+    let stream = open_output(&device, &spec, source)?;
     stream.play()?;
 
     let mut last_progress = Instant::now();
     let mut last_frames = 0;
     let mut drain_deadline = None;
-    while !stop.load(Relaxed) && !stats.failed.load(Relaxed) {
+    while !stop.load(Relaxed) && !stats.failed.load(Relaxed) && !underrun.load(Relaxed) {
+        refill(&mut mixer, &mut producer, &mut ready)?;
         let frames = stats.frames.load(Relaxed);
         if frames != last_frames {
             last_frames = frames;
@@ -48,22 +87,46 @@ pub(super) fn play(path: PathBuf, stop: Arc<AtomicBool>) -> Result<Report> {
     }
     drop(stream);
     ensure!(
+        !underrun.load(Relaxed),
+        "Playback stopped because the disk read-ahead queue ran dry"
+    );
+    ensure!(
         !stats.failed.load(Relaxed),
         "The audio output stream failed"
     );
     Ok(stats.report(name(&device), &config, path))
 }
 
+fn refill(mixer: &mut Mixer, queue: &mut Producer<[f32; 2]>, finished: &mut bool) -> Result<()> {
+    let mut block = [[0.0; 2]; BLOCK];
+    while !*finished && queue.slots() >= BLOCK {
+        let count = mixer.read(&mut block)?;
+        for &frame in &block[..count] {
+            // This thread is the single producer, and the callback can only free slots.
+            debug_assert!(queue.slots() > 0);
+            let _ = queue.push(frame);
+        }
+        *finished = count < BLOCK;
+    }
+    Ok(())
+}
+
+struct OutputFeed {
+    consumer: Consumer<[f32; 2]>,
+    length: u64,
+    stats: Arc<StreamStats>,
+    underrun: Arc<AtomicBool>,
+    drain_ns: Arc<AtomicU64>,
+}
+
 fn open_output(
     device: &cpal::Device,
     spec: &cpal::SupportedStreamConfig,
-    wave: &Arc<Wave>,
-    stats: &Arc<StreamStats>,
-    drain_ns: &Arc<AtomicU64>,
+    feed: OutputFeed,
 ) -> Result<cpal::Stream> {
     macro_rules! stream {
         ($sample:ty) => {
-            output_stream::<$sample>(device, spec.config(), wave, stats, drain_ns)
+            output_stream::<$sample>(device, spec.config(), feed)
         };
     }
     use cpal::SampleFormat::*;
@@ -80,19 +143,11 @@ fn open_output(
 fn output_stream<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    wave: &Arc<Wave>,
-    stats: &Arc<StreamStats>,
-    drain_ns: &Arc<AtomicU64>,
+    mut feed: OutputFeed,
 ) -> Result<cpal::Stream> {
     let channels = usize::from(config.channels);
     let rate = u64::from(config.sample_rate);
-    let (wave, stats, errors, drain_ns) = (
-        Arc::clone(wave),
-        Arc::clone(stats),
-        Arc::clone(stats),
-        Arc::clone(drain_ns),
-    );
-    let mut source = 0;
+    let errors = Arc::clone(&feed.stats);
     let mut played = 0;
     let mut peak = 0.0_f32;
     Ok(device.build_output_stream(
@@ -100,64 +155,48 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
         move |data: &mut [T], info| {
             let block_frames = data.len() / channels;
             let timestamp = info.timestamp();
-            stats.observe_block(
+            feed.stats.observe_block(
                 block_frames,
                 timestamp.playback.as_nanos(),
                 timestamp.callback.as_nanos(),
             );
             data.fill(T::from_sample_(0.0));
-            if drain_ns.load(Relaxed) != 0 {
+            if feed.drain_ns.load(Relaxed) != 0 || feed.underrun.load(Relaxed) {
                 return;
             }
-            for frame in data.chunks_exact_mut(channels) {
-                let width = usize::from(wave.channels);
-                let Some(input) = wave.samples.get(source..source + width) else {
+            for output in data
+                .chunks_exact_mut(channels)
+                .take((feed.length - played) as usize)
+            {
+                let Ok([left, right]) = feed.consumer.pop() else {
+                    feed.underrun.store(true, Relaxed);
                     break;
                 };
-                let (left, right) = stereo(input);
                 if channels == 1 {
-                    let mono = left * 0.5 + right * 0.5;
-                    let mono = mono.clamp(-1.0, 1.0);
-                    frame[0] = T::from_sample_(mono);
+                    let mono = (left * 0.5 + right * 0.5).clamp(-1.0, 1.0);
+                    output[0] = T::from_sample_(mono);
                     peak = peak.max(mono.abs());
                 } else {
                     let left = left.clamp(-1.0, 1.0);
                     let right = right.clamp(-1.0, 1.0);
-                    frame[0] = T::from_sample_(left);
-                    frame[1] = T::from_sample_(right);
+                    output[0] = T::from_sample_(left);
+                    output[1] = T::from_sample_(right);
                     peak = peak.max(left.abs()).max(right.abs());
                 }
-                source += width;
                 played += 1;
             }
-            stats.frames.store(played, Relaxed);
-            stats.peak_bits.store(u64::from(peak.to_bits()), Relaxed);
-            if source == wave.samples.len() && block_frames > 0 {
+            feed.stats.frames.store(played, Relaxed);
+            feed.stats
+                .peak_bits
+                .store(u64::from(peak.to_bits()), Relaxed);
+            if played == feed.length && block_frames > 0 {
                 let lead = timestamp.playback.duration_since(timestamp.callback);
                 let block_ns = block_frames as u64 * 1_000_000_000 / rate;
                 let lead_ns = lead.as_nanos().min(STALL.as_nanos()) as u64;
-                drain_ns.store(lead_ns + block_ns, Relaxed);
+                feed.drain_ns.store(lead_ns + block_ns, Relaxed);
             }
         },
         move |_| errors.failed.store(true, Relaxed),
         Some(STALL),
     )?)
-}
-
-fn stereo(frame: &[f32]) -> (f32, f32) {
-    let left = finite_sample(frame[0]);
-    let right = frame.get(1).map_or(left, |&sample| finite_sample(sample));
-    (left, right)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::stereo;
-
-    #[test]
-    fn duplicates_mono_and_preserves_stereo_with_finite_output() {
-        assert_eq!(stereo(&[0.25]), (0.25, 0.25));
-        assert_eq!(stereo(&[-0.5, 0.25]), (-0.5, 0.25));
-        assert_eq!(stereo(&[f32::NAN, 1.25]), (0.0, 1.25));
-    }
 }

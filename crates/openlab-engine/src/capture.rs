@@ -1,6 +1,7 @@
 use super::*;
 use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
+use openlab_core::MAX_TIMELINE_FRAMES;
 use openlab_project::{MAX_CHANNELS, RecordingWav, validate_format};
 use rtrb::{Producer, RingBuffer};
 use std::time::Instant;
@@ -8,24 +9,28 @@ use std::time::Instant;
 pub(super) fn record(
     path: PathBuf,
     options: CaptureOptions,
+    expected_rate: Option<u32>,
     stop: Arc<AtomicBool>,
+    stats: Arc<StreamStats>,
 ) -> Result<Report> {
-    ensure!(
-        !options.duration.is_zero() && options.duration <= Duration::from_secs(MAX_SECONDS.into()),
-        "Capture duration must be greater than zero and at most {MAX_SECONDS} seconds"
-    );
     let (device, spec) = input_device(options.input)?;
     let mut format = spec.config();
     format.channels = format.channels.min(MAX_CHANNELS);
     validate_format(format.sample_rate, format.channels)?;
-    let target =
-        (options.duration.as_nanos() * u128::from(format.sample_rate) / 1_000_000_000) as u64;
+    if let Some(rate) = expected_rate {
+        ensure!(
+            format.sample_rate == rate,
+            "The Windows input is {} Hz. This project needs {rate} Hz. Change the Windows input format before recording.",
+            format.sample_rate
+        );
+    }
+    let target = options.duration.as_nanos() * u128::from(format.sample_rate) / 1_000_000_000;
     ensure!(
-        target > 0,
-        "Capture duration is shorter than one sample frame"
+        (1..=u128::from(MAX_TIMELINE_FRAMES)).contains(&target),
+        "Capture length is outside the supported RIFF WAV frame range"
     );
+    let target = target as u64;
     let (producer, mut consumer) = RingBuffer::new(format.sample_rate as usize);
-    let stats = Arc::new(StreamStats::default());
     let stream = open_input(&device, &spec, producer, target, &stats, &stop)?;
     let mut writer = RecordingWav::create(&path, format.sample_rate, format.channels)?;
     stream.play().with_context(|| retained_at(&path))?;

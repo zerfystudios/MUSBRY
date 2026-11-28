@@ -8,9 +8,11 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 cpal.workspace = true
+openlab-core.workspace = true
 openlab-project.workspace = true
 openlab-testkit.workspace = true
 rtrb.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
