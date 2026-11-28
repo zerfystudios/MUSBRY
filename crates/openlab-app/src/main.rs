@@ -3,6 +3,7 @@
 #[cfg(not(any(feature = "renderer-glow", feature = "renderer-wgpu")))]
 compile_error!("Enable renderer-glow or renderer-wgpu for the native app");
 
+mod editors;
 mod studio;
 mod timeline;
 

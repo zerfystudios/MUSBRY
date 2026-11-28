@@ -1,6 +1,8 @@
 use crate::finite_sample;
+use crate::instrument::Voice;
 use anyhow::{Context, Result, ensure};
-use openlab_core::{Frame, MAX_TIMELINE_FRAMES};
+use openlab_core::{Frame, GainPoint, MAX_TIMELINE_FRAMES, TrackKind};
+use openlab_dsp::{Processor, db_gain};
 use openlab_project::{RecordingWav, RenderClip, Timeline, WavInput};
 use std::path::Path;
 use tempfile::NamedTempFile;
@@ -21,6 +23,7 @@ pub fn export_wav(timeline: Timeline, path: &Path) -> Result<ExportReport> {
         .unwrap_or_else(|| Path::new("."));
     let stage = NamedTempFile::new_in(directory)?;
     let mut wav = RecordingWav::from_file(stage.reopen()?, mixer.rate, 2)?;
+    mixer.preroll(|| false)?;
     let mut block = [[0.0; 2]; BLOCK];
     let mut peak = 0.0_f32;
     loop {
@@ -50,10 +53,25 @@ struct Source {
 }
 
 pub(crate) struct Mixer {
-    sources: Vec<Source>,
+    lanes: Vec<Lane>,
     pub(crate) rate: u32,
     start: Frame,
     position: Frame,
+    end: Frame,
+}
+
+struct Lane {
+    sources: Vec<Source>,
+    voices: Vec<Voice>,
+    next_note: usize,
+    active_notes: Vec<usize>,
+    processors: Vec<Processor>,
+    bus: Box<[[f64; 2]; BLOCK]>,
+    output: Option<usize>,
+    gain: f64,
+    balance: [f64; 2],
+    gain_points: Vec<GainPoint>,
+    tail: Frame,
     end: Frame,
 }
 
@@ -63,36 +81,109 @@ impl Mixer {
             timeline.start < timeline.end && timeline.end <= MAX_TIMELINE_FRAMES,
             "Invalid render range"
         );
-        let mut sources = Vec::with_capacity(timeline.clips.len());
-        for clip in timeline.clips {
-            let reader = WavInput::open(&clip.path)?;
-            let info = reader.info();
+        let mut lanes = Vec::with_capacity(timeline.tracks.len());
+        let mut first_source = timeline.start;
+        let mut has_state = false;
+        for (index, track) in timeline.tracks.into_iter().enumerate() {
             ensure!(
-                info.sample_rate == timeline.sample_rate
-                    && info.frames == clip.frames
-                    && info.channels == clip.channels,
-                "WAV metadata changed at {}",
-                clip.path.display()
+                track.output.is_none_or(|out| out < index),
+                "Invalid bus processing order"
             );
+            let mut sources = Vec::with_capacity(track.clips.len());
+            for clip in track.clips {
+                let reader = WavInput::open(&clip.path)?;
+                let info = reader.info();
+                ensure!(
+                    info.sample_rate == timeline.sample_rate
+                        && info.frames == clip.source_frames
+                        && info.channels == clip.channels,
+                    "WAV metadata changed at {}",
+                    clip.path.display()
+                );
+                ensure!(
+                    clip.frames <= info.frames && clip.source_start <= info.frames - clip.frames,
+                    "Invalid source range"
+                );
+                first_source = first_source.min(clip.start);
+                sources.push(Source { clip, reader });
+            }
+            let mut processors = Vec::new();
+            let mut tail = 0_u64;
+            for insert in track.inserts.into_iter().filter(|insert| insert.enabled) {
+                processors.push(Processor::new(insert.settings, timeline.sample_rate)?);
+                tail = tail.saturating_add(insert.settings.tail(timeline.sample_rate));
+            }
+            has_state |= !processors.is_empty();
+            let mut voices: Vec<_> = track
+                .notes
+                .into_iter()
+                .map(|note| Voice::new(note, track.kind, timeline.sample_rate))
+                .collect();
+            voices.sort_unstable_by_key(Voice::start);
+            if let Some(voice) = voices.first() {
+                first_source = first_source.min(voice.start());
+            }
+            let pan = f64::from(track.pan);
+            lanes.push(Lane {
+                sources,
+                voices,
+                next_note: 0,
+                active_notes: Vec::new(),
+                processors,
+                bus: Box::new([[0.0; 2]; BLOCK]),
+                output: track.output,
+                gain: db_gain(f64::from(track.gain_db)),
+                balance: [1.0 - pan.max(0.0), 1.0 + pan.min(0.0)],
+                gain_points: track.gain_points,
+                tail,
+                end: if track.kind == TrackKind::Bus {
+                    0
+                } else {
+                    track.end
+                },
+            });
+        }
+        let mut end = timeline.end;
+        for index in (0..lanes.len()).rev() {
+            if lanes[index].end == 0 {
+                continue;
+            }
+            let lane_end = lanes[index].end.saturating_add(lanes[index].tail);
             ensure!(
-                clip.gain.is_finite()
-                    && (0.0..=4.0).contains(&clip.gain)
-                    && clip.start <= MAX_TIMELINE_FRAMES - clip.frames,
-                "Invalid clip position or gain"
+                lane_end <= MAX_TIMELINE_FRAMES,
+                "Effects extend past the RIFF frame limit"
             );
-            sources.push(Source { clip, reader });
+            lanes[index].end = lane_end;
+            if let Some(parent) = lanes[index].output {
+                lanes[parent].end = lanes[parent].end.max(lane_end);
+            } else {
+                end = end.max(lane_end);
+            }
         }
         Ok(Self {
-            sources,
+            lanes,
             rate: timeline.sample_rate,
             start: timeline.start,
-            position: timeline.start,
-            end: timeline.end,
+            position: if has_state {
+                first_source
+            } else {
+                timeline.start
+            },
+            end,
         })
     }
 
     pub(crate) fn length(&self) -> Frame {
         self.end - self.start
+    }
+
+    pub(crate) fn preroll(&mut self, stopped: impl Fn() -> bool) -> Result<()> {
+        let mut discard = [[0.0; 2]; BLOCK];
+        while self.position < self.start && !stopped() {
+            let count = (self.start - self.position).min(BLOCK as Frame) as usize;
+            self.read(&mut discard[..count])?;
+        }
+        Ok(())
     }
 
     pub(crate) fn read(&mut self, destination: &mut [[f32; 2]]) -> Result<usize> {
@@ -103,32 +194,145 @@ impl Mixer {
         let block_end = self.position + count as Frame;
         let mut mix = [[0.0_f64; 2]; BLOCK];
         let mut incoming = [[0.0_f32; 2]; BLOCK];
-        for source in &mut self.sources {
-            let clip = &source.clip;
-            let start = clip.start.max(self.position);
-            let end = (clip.start + clip.frames).min(block_end);
-            if start >= end {
+        for lane in &mut self.lanes {
+            lane.bus[..count].fill([0.0; 2]);
+        }
+        for index in (0..self.lanes.len()).rev() {
+            let (parents, current) = self.lanes.split_at_mut(index);
+            let lane = &mut current[0];
+            let frames = count.min(lane.end.saturating_sub(self.position) as usize);
+            if frames == 0 {
                 continue;
             }
-            let first = (start - self.position) as usize;
-            let span = (end - start) as usize;
-            source
-                .reader
-                .read_at(start - clip.start, &mut incoming[..span])
-                .with_context(|| format!("Read media {}", clip.path.display()))?;
-            for (mixed, frame) in mix[first..first + span].iter_mut().zip(&incoming) {
-                mixed[0] += f64::from(finite_sample(frame[0])) * clip.gain;
-                mixed[1] += f64::from(finite_sample(frame[1])) * clip.gain;
+            lane.read_sources(self.position, block_end, &mut incoming)?;
+            lane.play_notes(self.position, block_end);
+            let output = match lane.output {
+                Some(parent) => &mut *parents[parent].bus,
+                None => &mut mix,
+            };
+            for (offset, (out, dry)) in output[..frames]
+                .iter_mut()
+                .zip(&lane.bus[..frames])
+                .enumerate()
+            {
+                let mut signal = *dry;
+                for processor in &mut lane.processors {
+                    signal = processor.process(signal);
+                }
+                let gain = if lane.gain_points.is_empty() {
+                    lane.gain
+                } else {
+                    automation(&lane.gain_points, self.position + offset as Frame)
+                };
+                out[0] += signal[0] * gain * lane.balance[0];
+                out[1] += signal[1] * gain * lane.balance[1];
             }
         }
         for (output, sum) in destination[..count].iter_mut().zip(mix) {
             let limit = f64::from(f32::MAX);
-            *output = [
-                sum[0].clamp(-limit, limit) as f32,
-                sum[1].clamp(-limit, limit) as f32,
-            ];
+            *output = sum.map(|x| {
+                if x.is_nan() {
+                    0.0
+                } else {
+                    x.clamp(-limit, limit) as f32
+                }
+            });
         }
         self.position = block_end;
         Ok(count)
     }
+}
+
+impl Lane {
+    fn read_sources(
+        &mut self,
+        position: Frame,
+        block_end: Frame,
+        incoming: &mut [[f32; 2]; BLOCK],
+    ) -> Result<()> {
+        for source in &mut self.sources {
+            let clip = &source.clip;
+            let start = clip.start.max(position);
+            let end = (clip.start + clip.frames).min(block_end);
+            if start >= end {
+                continue;
+            }
+            let first = (start - position) as usize;
+            let span = (end - start) as usize;
+            source
+                .reader
+                .read_at(
+                    clip.source_start + start - clip.start,
+                    &mut incoming[..span],
+                )
+                .with_context(|| format!("Read media {}", clip.path.display()))?;
+            for (i, (mixed, frame)) in self.bus[first..first + span]
+                .iter_mut()
+                .zip(&*incoming)
+                .enumerate()
+            {
+                let offset = start - clip.start + i as Frame;
+                let gain = fade_gain(offset, clip.frames, clip.fade_in, clip.fade_out);
+                mixed[0] += f64::from(finite_sample(frame[0])) * gain;
+                mixed[1] += f64::from(finite_sample(frame[1])) * gain;
+            }
+        }
+        Ok(())
+    }
+
+    fn play_notes(&mut self, position: Frame, block_end: Frame) {
+        self.active_notes
+            .retain(|&index| self.voices[index].end() > position);
+        while let Some(voice) = self
+            .voices
+            .get(self.next_note)
+            .filter(|voice| voice.start() < block_end)
+        {
+            if voice.end() > position {
+                self.active_notes.push(self.next_note);
+            }
+            self.next_note += 1;
+        }
+        for &index in &self.active_notes {
+            let voice = &self.voices[index];
+            let start = voice.start().max(position);
+            let end = voice.end().min(block_end);
+            for frame in start..end {
+                let value = voice.sample(frame);
+                let output = &mut self.bus[(frame - position) as usize];
+                output[0] += value;
+                output[1] += value;
+            }
+        }
+    }
+}
+
+fn fade_gain(offset: Frame, length: Frame, fade_in: Frame, fade_out: Frame) -> f64 {
+    let up = if offset < fade_in {
+        offset as f64 / fade_in as f64
+    } else {
+        1.0
+    };
+    let tail = length - 1 - offset;
+    let down = if tail < fade_out {
+        tail as f64 / fade_out as f64
+    } else {
+        1.0
+    };
+    up * down
+}
+
+fn automation(points: &[GainPoint], frame: Frame) -> f64 {
+    let right = points.partition_point(|point| point.frame <= frame);
+    let db = if right == 0 {
+        f64::from(points[0].db)
+    } else if right == points.len() {
+        f64::from(points[right - 1].db)
+    } else {
+        let a = points[right - 1];
+        let b = points[right];
+        let blend = (frame - a.frame) as f64 / (b.frame - a.frame) as f64;
+        f64::from(a.db) + blend * (f64::from(b.db) - f64::from(a.db))
+    };
+    db_gain(db)
 }

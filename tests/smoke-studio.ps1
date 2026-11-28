@@ -1,6 +1,7 @@
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/studio-' + [Guid]::NewGuid()))
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/studio-' + [Guid]::NewGuid())),
+    [switch]$Extended
 )
 
 $ErrorActionPreference = 'Stop'
@@ -128,6 +129,45 @@ try {
     $null = Wait-Node -Window 'OpenLab' -Name 'Timeline'
     Press -Name 'Play'
     $null = Wait-Node -Window 'OpenLab' -Name 'Playback ended'
+    if ($Extended) {
+        Press -Name $doc.tracks[0].name
+        Press -Name 'Freeze track'
+        $null = Wait-Node -Window 'OpenLab' -Name 'Track frozen'
+        Press -Name 'Unfreeze'
+        $null = Wait-Node -Window 'OpenLab' -Name 'Original sources and inserts restored'
+        Press -Name 'Undo'
+        $null = Wait-Node -Window 'OpenLab' -Name 'Edit undone'
+        $null = Wait-Node -Window 'OpenLab' -Name 'Unfreeze'
+        Press -Name 'Redo'
+        $null = Wait-Node -Window 'OpenLab' -Name 'Edit redone'
+        Press -Name 'Add track'
+        Press -Name 'Synth track'
+        Press -Name 'A4 step 1'
+        Press -Name 'Effects rack'
+        Press -Name 'Add stock effect'
+        Press -Name 'Vocal leveling'
+        Press -Name 'Add track'
+        Press -Name 'Drum track'
+        Press -Name 'Kick step 1'
+        Press -Name 'Snare step 5'
+        Press -Name 'Rewind'
+        Press -Name 'Play'
+        $null = Wait-Node -Window 'OpenLab' -Name 'Playback ended'
+        Press -Name 'Save'
+        $null = Wait-Node -Window 'OpenLab' -Name 'Project saved'
+        $advanced = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+        $synth = $advanced.tracks | Where-Object kind -eq 'synth'
+        $drums = $advanced.tracks | Where-Object kind -eq 'drums'
+        if ($advanced.tracks[0].frozen -or $synth.notes[0].key -ne 69 -or
+            $synth.inserts[0].settings.type -ne 'compressor' -or $drums.notes.Count -ne 2) {
+            throw 'The edited instruments, effect, or freeze state was not preserved'
+        }
+        Press -Name 'Export WAV'
+        $extendedMix = Join-Path $artifacts 'Studio instruments.wav'
+        Choose-File -Window 'Export stereo WAV' -Path $extendedMix
+        (Wait-Node -Window 'OpenLab' -Name 'WAV exported' -Prefix).Current.Name
+        if ((Get-Item -LiteralPath $extendedMix).Length -le 68) { throw 'Extended mix is missing audio frames' }
+    }
 } finally {
     Stop-App
 }

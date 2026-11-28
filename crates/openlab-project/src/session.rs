@@ -1,7 +1,9 @@
 use crate::{WavInfo, WavInput};
 use anyhow::{Context, Result, ensure};
-use openlab_core::{Asset, Frame, Session, Uuid};
+use openlab_core::{Asset, Frame, GainPoint, Note, Session, Track, TrackKind, Uuid};
+use openlab_dsp::Insert;
 use std::{
+    collections::VecDeque,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -11,11 +13,15 @@ use tempfile::NamedTempFile;
 const MANIFEST: &str = "Project.openlab";
 const AUTOSAVE: &str = "Autosave.openlab";
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_HISTORY_STEPS: usize = 32;
 
 pub struct Project {
     root: PathBuf,
     session: Session,
     saved_revision: Option<u64>,
+    undo: VecDeque<Vec<u8>>,
+    redo: VecDeque<Vec<u8>>,
     _lock: File,
 }
 
@@ -28,15 +34,30 @@ pub struct Timeline {
     pub sample_rate: u32,
     pub start: Frame,
     pub end: Frame,
+    pub tracks: Vec<RenderTrack>,
+}
+
+pub struct RenderTrack {
+    pub kind: TrackKind,
     pub clips: Vec<RenderClip>,
+    pub notes: Vec<Note>,
+    pub inserts: Vec<Insert>,
+    pub gain_db: f32,
+    pub pan: f32,
+    pub gain_points: Vec<GainPoint>,
+    pub output: Option<usize>,
+    pub end: Frame,
 }
 
 pub struct RenderClip {
     pub path: PathBuf,
     pub start: Frame,
     pub frames: Frame,
+    pub source_start: Frame,
+    pub source_frames: Frame,
+    pub fade_in: Frame,
+    pub fade_out: Frame,
     pub channels: u16,
-    pub gain: f64,
 }
 
 pub struct AssetTarget {
@@ -59,6 +80,8 @@ impl Project {
             root,
             session,
             saved_revision: None,
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
             _lock: lock,
         };
         project.save()?;
@@ -110,6 +133,8 @@ impl Project {
                 root,
                 session,
                 saved_revision,
+                undo: VecDeque::new(),
+                redo: VecDeque::new(),
                 _lock: lock,
             },
             recovered,
@@ -138,6 +163,44 @@ impl Project {
     pub fn edit<T>(&mut self, apply: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
         let mut next = self.session.clone();
         let result = apply(&mut next)?;
+        if next == self.session {
+            return Ok(result);
+        }
+        let previous = serde_json::to_vec(&self.session)?;
+        self.commit_edit(next)?;
+        push_history(&mut self.undo, previous);
+        self.redo.clear();
+        Ok(result)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn step_history(&mut self, undo: bool) -> Result<()> {
+        let stack = if undo { &self.undo } else { &self.redo };
+        let Some(snapshot) = stack.back() else {
+            return Ok(());
+        };
+        let mut next: Session = serde_json::from_slice(snapshot)?;
+        // The asset catalog owns files even when the edit that attached them is undone.
+        next.assets.extend(self.session.assets.clone());
+        let previous = serde_json::to_vec(&self.session)?;
+        self.commit_edit(next)?;
+        let (source, target) = if undo {
+            (&mut self.undo, &mut self.redo)
+        } else {
+            (&mut self.redo, &mut self.undo)
+        };
+        source.pop_back();
+        push_history(target, previous);
+        Ok(())
+    }
+
+    fn commit_edit(&mut self, mut next: Session) -> Result<()> {
         next.revision = self
             .session
             .revision
@@ -145,7 +208,7 @@ impl Project {
             .context("Project revision overflow")?;
         write_manifest(&self.root.join("Recovery").join(AUTOSAVE), &next)?;
         self.session = next;
-        Ok(result)
+        Ok(())
     }
 
     pub fn next_asset(&self) -> Result<AssetTarget> {
@@ -209,38 +272,161 @@ impl Project {
         Ok(candidates)
     }
 
+    pub fn freeze_timeline(&self, id: Uuid) -> Result<Timeline> {
+        let track = self
+            .session
+            .tracks
+            .iter()
+            .find(|track| track.id == id)
+            .context("Track is missing")?;
+        ensure!(
+            track.frozen.is_none() && track.kind != TrackKind::Bus,
+            "Choose an unfrozen source track"
+        );
+        let mut lane = self.render_track(track, None)?;
+        ensure!(lane.end > 0, "There is no material to freeze");
+        lane.pan = 0.0;
+        lane.gain_db = 0.0;
+        lane.gain_points.clear();
+        Ok(Timeline {
+            sample_rate: self.session.sample_rate,
+            start: 0,
+            end: lane.end,
+            tracks: vec![lane],
+        })
+    }
+
+    pub fn complete_freeze(&mut self, track: Uuid, id: Uuid) -> Result<()> {
+        let info = self.asset_target(id)?.inspect()?;
+        ensure!(info.channels == 2, "Frozen audio must be stereo");
+        self.edit(|session| {
+            let track = session
+                .tracks
+                .iter_mut()
+                .find(|item| item.id == track)
+                .context("Track is missing")?;
+            ensure!(
+                track.frozen.is_none() && track.kind != TrackKind::Bus,
+                "Track cannot be frozen"
+            );
+            ensure!(
+                !session.assets.contains_key(&id),
+                "Frozen WAV is already owned"
+            );
+            session.assets.insert(
+                id,
+                Asset {
+                    name: "Frozen audio".into(),
+                    frames: info.frames,
+                    channels: info.channels,
+                },
+            );
+            track.frozen = Some(id);
+            Ok(())
+        })
+    }
+
     pub fn timeline(&self, start: Frame) -> Result<Timeline> {
         let end = self.session.end();
         ensure!(start < end, "There is no audio after the playhead");
-        let mut clips = Vec::new();
-        for track in &self.session.tracks {
-            if track.muted {
+        let (order, outputs) = self.session.render_order()?;
+        let all = &self.session.tracks;
+        let mut active = vec![false; all.len()];
+        let any_solo = all.iter().any(|t| t.solo);
+        // Parents occur first in reverse render order.
+        let mut branch_solo = vec![false; all.len()];
+        let mut branch_muted = vec![false; all.len()];
+        for &index in order.iter().rev() {
+            let track = &all[index];
+            branch_solo[index] =
+                track.solo || outputs[index].is_some_and(|parent| branch_solo[parent]);
+            branch_muted[index] =
+                track.muted || outputs[index].is_some_and(|parent| branch_muted[parent]);
+            active[index] = !any_solo || branch_solo[index];
+        }
+        for &index in &order {
+            if active[index]
+                && !branch_muted[index]
+                && let Some(parent) = outputs[index]
+            {
+                active[parent] = true;
+            }
+        }
+        let mut slots = vec![None; all.len()];
+        let mut tracks = Vec::new();
+        for &index in order.iter().rev() {
+            if !active[index] || branch_muted[index] {
                 continue;
             }
-            let gain = 10_f64.powf(f64::from(track.gain_db) / 20.0);
-            for clip in &track.clips {
-                let asset = &self.session.assets[&clip.asset];
-                if clip.start + asset.frames <= start {
-                    continue;
-                }
-                let path = self.asset_target(clip.asset)?.path;
-                safe_entry(&path, false)
-                    .with_context(|| format!("Missing or inaccessible media: {}", asset.name))?;
-                clips.push(RenderClip {
-                    path,
-                    start: clip.start,
-                    frames: asset.frames,
-                    channels: asset.channels,
-                    gain,
-                });
-            }
+            let track = &all[index];
+            slots[index] = Some(tracks.len());
+            tracks.push(self.render_track(track, outputs[index].and_then(|parent| slots[parent]))?);
         }
         Ok(Timeline {
             sample_rate: self.session.sample_rate,
             start,
             end,
-            clips,
+            tracks,
         })
+    }
+
+    fn render_track(&self, track: &Track, output: Option<usize>) -> Result<RenderTrack> {
+        let mut clips = Vec::new();
+        let (notes, inserts) = if let Some(id) = track.frozen {
+            let asset = &self.session.assets[&id];
+            clips.push(RenderClip {
+                path: self.media_file(id, asset)?,
+                start: 0,
+                frames: asset.frames,
+                source_start: 0,
+                source_frames: asset.frames,
+                fade_in: 0,
+                fade_out: 0,
+                channels: 2,
+            });
+            (Vec::new(), Vec::new())
+        } else {
+            for clip in track.clips.iter().filter(|clip| clip.audible()) {
+                let asset = &self.session.assets[&clip.asset];
+                clips.push(RenderClip {
+                    path: self.media_file(clip.asset, asset)?,
+                    start: clip.start,
+                    frames: clip.frames(asset),
+                    source_start: clip.source_start,
+                    source_frames: asset.frames,
+                    fade_in: clip.fade_in,
+                    fade_out: clip.fade_out,
+                    channels: asset.channels,
+                });
+            }
+            (track.notes.clone(), track.inserts.clone())
+        };
+        Ok(RenderTrack {
+            kind: track.kind,
+            clips,
+            notes,
+            inserts,
+            gain_db: track.gain_db,
+            pan: track.pan,
+            gain_points: track.gain_points.clone(),
+            output,
+            end: self.session.track_end(track),
+        })
+    }
+
+    fn media_file(&self, id: Uuid, asset: &Asset) -> Result<PathBuf> {
+        let path = self.asset_target(id)?.path;
+        safe_entry(&path, false)
+            .with_context(|| format!("Missing or inaccessible media: {}", asset.name))?;
+        Ok(path)
+    }
+}
+
+fn push_history(stack: &mut VecDeque<Vec<u8>>, bytes: Vec<u8>) {
+    stack.push_back(bytes);
+    let mut size: usize = stack.iter().map(Vec::len).sum();
+    while stack.len() > MAX_HISTORY_STEPS || (stack.len() > 1 && size > MAX_HISTORY_BYTES) {
+        size -= stack.pop_front().unwrap().len();
     }
 }
 
@@ -312,9 +498,9 @@ fn read_manifest(path: &Path) -> Result<Session> {
         bytes.len() as u64 <= MAX_MANIFEST_BYTES,
         "Project manifest exceeds the size limit"
     );
-    let session: Session =
+    let mut session: Session =
         serde_json::from_slice(&bytes).with_context(|| format!("Read {}", path.display()))?;
-    session.validate()?;
+    session.upgrade()?;
     Ok(session)
 }
 

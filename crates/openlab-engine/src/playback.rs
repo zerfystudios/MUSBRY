@@ -2,7 +2,8 @@ use super::*;
 use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use mix::{BLOCK, Mixer};
-use openlab_project::{RenderClip, WavInput};
+use openlab_core::TrackKind;
+use openlab_project::{RenderClip, RenderTrack, WavInput};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::time::Instant;
 
@@ -16,12 +17,25 @@ pub(super) fn play_file(
         sample_rate: info.sample_rate,
         start: 0,
         end: info.frames,
-        clips: vec![RenderClip {
-            path: path.clone(),
-            start: 0,
-            frames: info.frames,
-            channels: info.channels,
-            gain: 1.0,
+        tracks: vec![RenderTrack {
+            kind: TrackKind::Audio,
+            clips: vec![RenderClip {
+                path: path.clone(),
+                start: 0,
+                frames: info.frames,
+                source_start: 0,
+                source_frames: info.frames,
+                fade_in: 0,
+                fade_out: 0,
+                channels: info.channels,
+            }],
+            notes: Vec::new(),
+            inserts: Vec::new(),
+            gain_points: Vec::new(),
+            gain_db: 0.0,
+            pan: 0.0,
+            output: None,
+            end: info.frames,
         }],
     };
     play(path, timeline, stop, stats)
@@ -44,6 +58,10 @@ pub(super) fn play(
         spec.sample_rate()
     );
     let mut mixer = Mixer::open(timeline)?;
+    mixer.preroll(|| stop.load(Relaxed))?;
+    if stop.load(Relaxed) {
+        return Ok(stats.report(name(&device), &spec.config(), path));
+    }
     let (mut producer, consumer) = RingBuffer::new((mixer.rate as usize / 4).max(2 * BLOCK));
     let drain_ns = Arc::new(AtomicU64::new(0));
     let underrun = Arc::new(AtomicBool::new(false));

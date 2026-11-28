@@ -1,7 +1,9 @@
 #![cfg(all(target_os = "windows", target_arch = "x86_64"))]
 
 mod clap;
+mod render;
 mod vst3;
+mod vst3_params;
 
 use anyhow::{Context, Result, bail, ensure};
 use libloading::os::windows::{
@@ -44,8 +46,21 @@ fn main() -> Result<()> {
     match mode.as_deref().and_then(|s| s.to_str()) {
         Some("probe") => supervise(&one_path(args)?),
         Some("--worker") => worker(&one_path(args)?),
+        Some("render") | Some("--render-worker") => {
+            let plugin = PathBuf::from(args.next().context("Provide a plugin module")?);
+            let input = PathBuf::from(args.next().context("Provide an input WAV")?);
+            let output = PathBuf::from(args.next().context("Provide a new output WAV")?);
+            ensure!(args.next().is_none(), "Too many render arguments");
+            if mode.as_deref() == Some(std::ffi::OsStr::new("render")) {
+                render::supervise(&plugin, &input, &output)
+            } else {
+                render::worker(&plugin, &input, &output)
+            }
+        }
         Some("scan") => scan(args.map(PathBuf::from).collect()),
-        _ => bail!("Usage: openlab-plugin-probe probe PLUGIN | scan [DIRECTORY ...]"),
+        _ => bail!(
+            "Usage: openlab-plugin-probe probe PLUGIN | scan [DIRECTORY ...] | render PLUGIN INPUT.wav NEW.wav"
+        ),
     }
 }
 
@@ -56,17 +71,19 @@ fn one_path(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<PathBu
 }
 
 fn supervise(path: &Path) -> Result<()> {
-    let mut child = Command::new(env::current_exe()?)
-        .arg("--worker")
-        .arg(path)
-        .stdin(Stdio::null())
-        .spawn()?;
+    let mut command = Command::new(env::current_exe()?);
+    command.arg("--worker").arg(path);
+    supervise_worker(command, path)
+}
+
+fn supervise_worker(mut command: Command, path: &Path) -> Result<()> {
+    let mut child = command.stdin(Stdio::null()).spawn()?;
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
             ensure!(
                 status.success(),
-                "Probe failed for {} ({status})",
+                "Plugin worker failed for {} ({status})",
                 path.display()
             );
             return Ok(());

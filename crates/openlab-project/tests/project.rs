@@ -102,3 +102,68 @@ fn leave_a_checkpoint_for_recovery() {
     wav.write([0.5, 0.0]).unwrap();
     std::process::exit(73);
 }
+
+#[test]
+fn schema_one_reopens_and_undo_redo_keep_original_media_owned() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let root = folder.path().join("Editing.openlab");
+    let manifest = root.join("Project.openlab");
+    let mut project = Project::create(&root, "Editing".into(), 48_000).unwrap();
+    let target = project.next_asset().unwrap();
+    let mut audio = RecordingWav::create(&target.path, 48_000, 1).unwrap();
+    for i in 0..8 {
+        audio.write([i as f32 / 10.0, 0.0]).unwrap();
+    }
+    audio.finish().unwrap();
+    let clip = project.attach(target.id, "Take".into(), None, 100).unwrap();
+    project.step_history(true).unwrap();
+    assert!(project.session().tracks.is_empty());
+    assert!(project.recovery_takes().unwrap().is_empty());
+    assert!(target.path.exists());
+    project.step_history(false).unwrap();
+    project.save().unwrap();
+    drop(project);
+    let mut legacy: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    legacy["schema_version"] = 1.into();
+    let track = legacy["tracks"][0].as_object_mut().unwrap();
+    for field in [
+        "kind",
+        "pan",
+        "solo",
+        "output",
+        "gain_points",
+        "inserts",
+        "notes",
+        "frozen",
+    ] {
+        track.remove(field);
+    }
+    let old_clip = track["clips"][0].as_object_mut().unwrap();
+    for field in ["source_start", "length", "fade_in", "fade_out", "take"] {
+        old_clip.remove(field);
+    }
+    fs::write(&manifest, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let mut project = Project::open(&manifest).unwrap().project;
+    assert_eq!(project.session().schema_version, 2);
+    let right = project.edit(|session| session.split(clip, 103)).unwrap();
+    project
+        .edit(|session| session.trim(right, 105, true))
+        .unwrap();
+    let clips = &project.session().tracks[0].clips;
+    assert_eq!(clips[0].length, Some(3));
+    assert_eq!(
+        (clips[1].source_start, clips[1].length, clips[1].start),
+        (5, Some(3), 105)
+    );
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks[0].clips[1].source_start, 3);
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks[0].clips.len(), 1);
+    project.step_history(false).unwrap();
+    assert_eq!(project.session().tracks[0].clips[1].id, right);
+    project
+        .edit(|session| session.trim(right, 104, false))
+        .unwrap();
+    assert!(!project.can_redo());
+}

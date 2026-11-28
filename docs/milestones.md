@@ -28,6 +28,23 @@
 - [ ] Add waveform caches, longer fault and recovery runs, version migration and backup policy.
 - [ ] Exercise a two-hour asset, the 30-minute reference workload and G1/G2 hardware and failure gates.
 
+## M2 — Editing and mixing
+
+- [x] Add schema 2 migration and non-destructive split, playhead trim, duplicate, fades, and source retention.
+- [x] Add durable edit transactions and session undo/redo.
+- [x] Add alternate takes, track mute/solo/pan, nested bus outputs, interpolated gain automation and pre-fader freeze/unfreeze.
+- [x] Add frame-based notes, Standard MIDI File import and export, and rendered MIDI.
+- [ ] Add take-lane comping, region selection, crossfades, waveform caches, editing gestures, sends, sidechain and additional automation targets.
+- [ ] Validate hardware MIDI, simultaneous recording/playback, device changes and full edit/export sessions with musicians.
+
+## M3 — Stock instruments, effects and host
+
+- [x] Add an editable stock rack with six tested processors, eight factory settings, reorder, bypass and project recall.
+- [x] Add a polyphonic synth, procedural drum voices, a piano grid and four-pad drum sequencer.
+- [x] Validate isolated stereo WAV processing with real VST3 and CLAP effects and rerun all 30 module scans.
+- [ ] Complete the stock catalog and preset library, sampler, factory sounds, instrument modulation and full piano-roll/drum editing.
+- [ ] Add timeline VST3/CLAP insert and instrument hosting, native editors, state, automation, latency compensation, routing, real-time isolation and the G3 validation matrix.
+
 ## Milestone backlog
 
 | Milestone | Exit evidence to collect |

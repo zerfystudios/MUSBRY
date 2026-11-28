@@ -9,6 +9,7 @@ publish.workspace = true
 anyhow.workspace = true
 cpal.workspace = true
 openlab-core.workspace = true
+openlab-dsp.workspace = true
 openlab-project.workspace = true
 openlab-testkit.workspace = true
 rtrb.workspace = true

@@ -38,3 +38,30 @@ fn rejects_non_pe_and_32_bit_modules_in_the_worker() {
     assert!(!wrong_arch.status.success());
     assert!(String::from_utf8_lossy(&wrong_arch.stderr).contains("not Windows x64"));
 }
+
+#[test]
+fn failed_render_publishes_no_wav_and_preserves_existing_output() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let plugin = directory.path().join("Invalid.clap");
+    let input = directory.path().join("Source.wav");
+    let output = directory.path().join("Output.wav");
+    fs::write(&plugin, b"invalid module").unwrap();
+    let mut source = openlab_project::RecordingWav::create(&input, 48_000, 2).unwrap();
+    source.write([0.2, 0.1]).unwrap();
+    source.finish().unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_openlab-plugin-probe"))
+            .arg("render")
+            .arg(&plugin)
+            .arg(&input)
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+    assert!(!run().status.success());
+    assert!(!output.exists());
+    fs::write(&output, b"existing").unwrap();
+    assert!(!run().status.success());
+    assert_eq!(fs::read(&output).unwrap(), b"existing");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 3);
+}

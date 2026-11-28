@@ -596,6 +596,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "clack-extensions"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "733d43b7ebd76a65931e8de2aa077200add4902514f4bda941c99326c14937dd"
+dependencies = [
+ "bitflags 2.13.2",
+ "clack-common",
+ "clack-host",
+ "clap-sys",
+]
+
+[[package]]
 name = "clack-host"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1692,6 +1704,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "midly"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "207d755f4cb882d20c4da58d707ca9130a0c9bc5061f657a4f299b8e36362b7a"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2163,7 +2181,9 @@ dependencies = [
  "anyhow",
  "eframe",
  "openlab-core",
+ "openlab-dsp",
  "openlab-engine",
+ "openlab-midi",
  "openlab-project",
  "rfd",
  "wgpu",
@@ -2174,8 +2194,17 @@ name = "openlab-core"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "openlab-dsp",
  "serde",
  "uuid",
+]
+
+[[package]]
+name = "openlab-dsp"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "serde",
 ]
 
 [[package]]
@@ -2185,6 +2214,7 @@ dependencies = [
  "anyhow",
  "cpal",
  "openlab-core",
+ "openlab-dsp",
  "openlab-project",
  "openlab-testkit",
  "rtrb",
@@ -2196,9 +2226,22 @@ name = "openlab-host"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "clack-extensions",
  "clack-host",
  "libloading",
+ "openlab-project",
+ "tempfile",
  "vst3",
+]
+
+[[package]]
+name = "openlab-midi"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "midly",
+ "openlab-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -2208,6 +2251,7 @@ dependencies = [
  "anyhow",
  "hound",
  "openlab-core",
+ "openlab-dsp",
  "serde_json",
  "tempfile",
  "uuid",

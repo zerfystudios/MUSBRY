@@ -1,7 +1,7 @@
-use crate::{BORDER, CANVAS, ERROR, MUTED, PURPLE, RECORDING, SURFACE, mark, timeline};
+use crate::{BORDER, CANVAS, ERROR, MUTED, PURPLE, RECORDING, SURFACE, editors, mark, timeline};
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke, Vec2};
-use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Track, Uuid};
+use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Track, TrackKind, Uuid};
 use openlab_engine::{CaptureOptions, ExportReport, Input, Operation, default_format, export_wav};
 use openlab_project::Project;
 use rfd::FileDialog;
@@ -22,6 +22,7 @@ pub struct Studio {
     selected_clip: Option<Uuid>,
     zoom: f32,
     drag: Option<timeline::ClipDrag>,
+    editors: editors::Editors,
 }
 
 struct Take {
@@ -36,6 +37,9 @@ enum Job {
     Play(Operation, Frame),
     Import(JoinHandle<Result<()>>, Take),
     Export(JoinHandle<Result<ExportReport>>, PathBuf),
+    MidiImport(JoinHandle<Result<Vec<Track>>>),
+    MidiExport(JoinHandle<Result<()>>),
+    Freeze(JoinHandle<Result<ExportReport>>, Uuid, Uuid),
 }
 
 impl Job {
@@ -43,7 +47,9 @@ impl Job {
         match self {
             Self::Record(op, _) | Self::Play(op, _) => op.is_finished(),
             Self::Import(job, _) => job.is_finished(),
-            Self::Export(job, _) => job.is_finished(),
+            Self::Export(job, _) | Self::Freeze(job, _, _) => job.is_finished(),
+            Self::MidiImport(job) => job.is_finished(),
+            Self::MidiExport(job) => job.is_finished(),
         }
     }
 }
@@ -57,7 +63,13 @@ enum Action {
     Record,
     Import,
     Export,
-    AddTrack,
+    AddTrack(TrackKind),
+    Undo,
+    Redo,
+    MidiImport,
+    MidiExport,
+    Freeze(Uuid),
+    Thaw(Uuid),
     Recover,
 }
 
@@ -74,6 +86,7 @@ impl Studio {
             selected_clip: None,
             zoom: 84.0,
             drag: None,
+            editors: editors::Editors::default(),
         };
         if let Some(path) = initial
             && let Err(error) = studio.open(&path)
@@ -90,6 +103,7 @@ impl Studio {
         self.selected_track = None;
         self.selected_clip = None;
         self.drag = None;
+        self.editors = editors::Editors::default();
         self.set_status(message);
         Ok(())
     }
@@ -167,6 +181,26 @@ impl Studio {
                     .save()?;
                 self.set_status("Project saved");
             }
+            Action::Undo | Action::Redo => {
+                let project = self
+                    .project
+                    .as_mut()
+                    .context("Create or open a project first")?;
+                let undo = matches!(action, Action::Undo);
+                project.step_history(undo)?;
+                if let Some(id) = self.selected_track {
+                    let exists = project.session().tracks.iter().find(|track| track.id == id);
+                    if exists.is_none() {
+                        self.selected_track = None;
+                    }
+                    if self.selected_clip.is_some_and(|clip| {
+                        exists.is_none_or(|track| !track.clips.iter().any(|item| item.id == clip))
+                    }) {
+                        self.selected_clip = None;
+                    }
+                }
+                self.set_status(if undo { "Edit undone" } else { "Edit redone" });
+            }
             Action::Play => {
                 let project = self
                     .project
@@ -210,7 +244,13 @@ impl Studio {
                     Take {
                         id: target.id,
                         start: self.cursor,
-                        track: self.selected_track,
+                        track: self.selected_track.filter(|id| {
+                            project.session().tracks.iter().any(|track| {
+                                track.id == *id
+                                    && track.kind == TrackKind::Audio
+                                    && track.frozen.is_none()
+                            })
+                        }),
                         name,
                     },
                 ));
@@ -224,6 +264,53 @@ impl Studio {
                     .pick_file()
                 {
                     self.import(path)?;
+                }
+            }
+            Action::MidiImport => {
+                let project = self
+                    .project
+                    .as_ref()
+                    .context("Create or open a project first")?;
+                if let Some(path) = FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Import MIDI")
+                    .add_filter("Standard MIDI File", &["mid", "midi"])
+                    .pick_file()
+                {
+                    let rate = project.session().sample_rate;
+                    let start = self.cursor;
+                    self.job = Some(Job::MidiImport(
+                        thread::Builder::new()
+                            .name("openlab-midi-import".into())
+                            .spawn(move || openlab_midi::import(&path, rate, start))?,
+                    ));
+                    self.set_status("Reading MIDI notes");
+                }
+            }
+            Action::MidiExport => {
+                let project = self
+                    .project
+                    .as_ref()
+                    .context("Create or open a project first")?;
+                if let Some(mut path) = FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Export MIDI")
+                    .set_file_name(format!("{}.mid", project.session().name))
+                    .add_filter("Standard MIDI File", &["mid", "midi"])
+                    .save_file()
+                {
+                    if path.extension().is_none_or(|ext| {
+                        !ext.eq_ignore_ascii_case("mid") && !ext.eq_ignore_ascii_case("midi")
+                    }) {
+                        path.set_extension("mid");
+                    }
+                    let session = project.session().clone();
+                    self.job = Some(Job::MidiExport(
+                        thread::Builder::new()
+                            .name("openlab-midi-export".into())
+                            .spawn(move || openlab_midi::export(&session, &path))?,
+                    ));
+                    self.set_status("Writing MIDI file");
                 }
             }
             Action::Export => {
@@ -242,20 +329,57 @@ impl Studio {
                     self.export(timeline, path)?;
                 }
             }
-            Action::AddTrack => {
+            Action::Freeze(track) => {
+                let project = self.project.as_ref().context("Project is closed")?;
+                let timeline = project.freeze_timeline(track)?;
+                let target = project.next_asset()?;
+                let id = target.id;
+                self.job = Some(Job::Freeze(
+                    thread::Builder::new()
+                        .name("openlab-freeze".into())
+                        .spawn(move || export_wav(timeline, &target.path))?,
+                    track,
+                    id,
+                ));
+                self.set_status("Rendering track freeze");
+            }
+            Action::Thaw(id) => {
+                self.project
+                    .as_mut()
+                    .context("Project is closed")?
+                    .edit(|session| {
+                        session
+                            .tracks
+                            .iter_mut()
+                            .find(|track| track.id == id)
+                            .context("Track is missing")?
+                            .frozen = None;
+                        Ok(())
+                    })?;
+                self.set_status("Original sources and inserts restored");
+            }
+            Action::AddTrack(kind) => {
                 let project = self
                     .project
                     .as_mut()
                     .context("Create or open a project first")?;
                 let id = project.edit(|session| {
-                    let track = Track::new(format!("Audio {}", session.tracks.len() + 1));
+                    let name = match kind {
+                        TrackKind::Audio => "Audio",
+                        TrackKind::Bus => "Bus",
+                        TrackKind::Synth => "Synth",
+                        TrackKind::Drums => "Drums",
+                    };
+                    let mut track = Track::new(format!("{name} {}", session.tracks.len() + 1));
+                    track.kind = kind;
                     let id = track.id;
                     session.tracks.push(track);
                     Ok(id)
                 })?;
                 self.selected_track = Some(id);
                 self.selected_clip = None;
-                self.set_status("Audio track added");
+                self.editors.midi = kind.has_notes();
+                self.set_status("Track added");
             }
             Action::Recover => {
                 let id = *self.recovered.first().context("No readable recovery WAV")?;
@@ -367,6 +491,38 @@ impl Studio {
                     path.display()
                 ));
             }
+            Job::MidiImport(worker) => {
+                let tracks = worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("MIDI import worker panicked"))??;
+                let count = tracks.len();
+                self.selected_track = tracks.first().map(|track| track.id);
+                self.selected_clip = None;
+                self.project
+                    .as_mut()
+                    .context("Project is closed")?
+                    .edit(|session| {
+                        session.tracks.extend(tracks);
+                        Ok(())
+                    })?;
+                self.set_status(format!("MIDI imported · {count} track(s)"));
+            }
+            Job::MidiExport(worker) => {
+                worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("MIDI export worker panicked"))??;
+                self.set_status("MIDI exported");
+            }
+            Job::Freeze(worker, track, id) => {
+                worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Freeze worker panicked"))??;
+                self.project
+                    .as_mut()
+                    .context("Project is closed")?
+                    .complete_freeze(track, id)?;
+                self.set_status("Track frozen");
+            }
         }
         Ok(())
     }
@@ -410,6 +566,16 @@ impl eframe::App for Studio {
         {
             action = Some(Action::Save);
         }
+        if self.project.is_some() && !ctx.wants_keyboard_input() {
+            if ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::Z)
+            }) {
+                action = Some(Action::Redo);
+            } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Z))
+            {
+                action = Some(Action::Undo);
+            }
+        }
         if !ctx.wants_keyboard_input()
             && self.project.is_some()
             && ctx.input(|input| input.key_pressed(egui::Key::Space))
@@ -449,6 +615,20 @@ impl eframe::App for Studio {
                             .clicked()
                         {
                             action = Some(Action::Save);
+                        }
+                        if let Some(project) = &self.project {
+                            if ui
+                                .add_enabled(!busy && project.can_redo(), egui::Button::new("Redo"))
+                                .clicked()
+                            {
+                                action = Some(Action::Redo);
+                            }
+                            if ui
+                                .add_enabled(!busy && project.can_undo(), egui::Button::new("Undo"))
+                                .clicked()
+                            {
+                                action = Some(Action::Undo);
+                            }
                         }
                     });
                 });
@@ -490,12 +670,41 @@ impl eframe::App for Studio {
                                 .size(15.0),
                         );
                         ui.separator();
-                        if ui
-                            .add_enabled(!busy, egui::Button::new("Add audio track"))
-                            .clicked()
-                        {
-                            action = Some(Action::AddTrack);
-                        }
+                        ui.add_enabled_ui(!busy, |ui| {
+                            ui.menu_button("Add track", |ui| {
+                                for (label, kind) in [
+                                    ("Audio track", TrackKind::Audio),
+                                    ("Bus", TrackKind::Bus),
+                                    ("Synth track", TrackKind::Synth),
+                                    ("Drum track", TrackKind::Drums),
+                                ] {
+                                    if ui.button(label).clicked() {
+                                        action = Some(Action::AddTrack(kind));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.menu_button("MIDI", |ui| {
+                                if ui.button("Import MIDI").clicked() {
+                                    action = Some(Action::MidiImport);
+                                    ui.close();
+                                }
+                                if ui
+                                    .add_enabled(
+                                        project
+                                            .session()
+                                            .tracks
+                                            .iter()
+                                            .any(|track| !track.notes.is_empty()),
+                                        egui::Button::new("Export MIDI"),
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(Action::MidiExport);
+                                    ui.close();
+                                }
+                            });
+                        });
                         if ui
                             .add_enabled(!busy, egui::Button::new("Import WAV"))
                             .clicked()
@@ -515,6 +724,32 @@ impl eframe::App for Studio {
                                 .suffix(" px/s"),
                         )
                         .labelled_by(zoom.id);
+                        if let Some(track) = project
+                            .session()
+                            .tracks
+                            .iter()
+                            .find(|track| Some(track.id) == self.selected_track)
+                            && track.kind != TrackKind::Bus
+                        {
+                            let frozen = track.frozen.is_some();
+                            if ui
+                                .add_enabled(
+                                    !busy && project.session().track_end(track) > 0,
+                                    egui::Button::new(if frozen {
+                                        "Unfreeze"
+                                    } else {
+                                        "Freeze track"
+                                    }),
+                                )
+                                .clicked()
+                            {
+                                action = Some(if frozen {
+                                    Action::Thaw(track.id)
+                                } else {
+                                    Action::Freeze(track.id)
+                                });
+                            }
+                        }
                     });
                 });
         }
@@ -555,7 +790,8 @@ impl eframe::App for Studio {
                         selected_clip: &mut self.selected_clip,
                         drag: &mut self.drag,
                     };
-                    if let Err(error) = timeline::arrangement(ui, project, state) {
+                    if let Err(error) = timeline::arrangement(ui, project, state, &mut self.editors)
+                    {
                         self.fail(error);
                     }
                 } else {
@@ -590,6 +826,12 @@ impl eframe::App for Studio {
                     self.fail(error);
                 }
             });
+        if let Some(project) = &mut self.project
+            && let Some(track) = self.selected_track
+            && let Err(error) = editors::show(ctx, project, track, cursor, busy, &mut self.editors)
+        {
+            self.fail(error);
+        }
         if let Some(action) = action
             && let Err(error) = self.execute(action, frame)
         {

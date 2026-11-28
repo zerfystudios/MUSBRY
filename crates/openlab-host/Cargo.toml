@@ -12,6 +12,9 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clack-host = "=0.2.0"
+clack-extensions = { version = "=0.2.0", features = ["clack-host", "audio-ports"] }
+openlab-project.workspace = true
+tempfile.workspace = true
 libloading = "=0.8.9"
 vst3 = "=0.3.0"
 

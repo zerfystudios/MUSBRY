@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+mod instrument;
 mod mix;
 mod playback;
 

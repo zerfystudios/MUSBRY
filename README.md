@@ -2,7 +2,7 @@
 
 **Music without limits.**
 
-OpenLab is a Windows-first, native Rust digital audio workstation in development. The Milestone 1 studio can record or import WAV clips, arrange them on a timeline, save and recover a portable project, and export a stereo WAV.
+OpenLab is a Windows-first, native Rust digital audio workstation in development. This build records, edits, and mixes a portable local project. It also plays MIDI through a built-in synth or drum sequencer and processes tracks through a stock effects rack.
 
 ## Build on Windows x64
 
@@ -22,6 +22,13 @@ cargo build --release --workspace --locked
 
 This build uses the Windows default audio devices. The project starts at the default output rate, with a 48 kHz fallback for offline work. WAVs and active devices must use the project rate. OpenLab flags a rate mismatch before adding a clip. After an interrupted session, the app can open a newer autosave for review and offer a **Recover take** button for readable recordings outside the manifest.
 
+## Edit, mix, and play instruments
+
+- Select a clip and set the playhead to split, trim, or move it. **Clip edit** also offers short fades and duplication. Record again at the same frame on an audio track to add an alternate under **Takes**.
+- Select a track for pan, solo, gain automation, and inserts. Add a **Bus** from **Add track** and choose it in another track’s **Output** menu. **Freeze track** prints the originals and inserts to a managed WAV while leaving mixer controls available. **Unfreeze** restores the live sources.
+- Add a **Synth track** or **Drum track** and click the grid to create notes. Select an occupied cell to set length or velocity. The **MIDI** menu imports and exports Standard MIDI Files.
+- Press **Ctrl+Z** or **Ctrl+Shift+Z** to undo or redo edits within the open session. OpenLab keeps all project-owned source WAVs.
+
 Run `openlab.exe --audio-check` to open the original standalone device diagnostic.
 
-The [development checklist](docs/milestones.md) lists what's been verified and what remains open. See the [requirements index](docs/requirements.md), [architecture](docs/architecture.md), [dependency evaluation](docs/dependencies.md), and [studio validation report](docs/m1-validation.md).
+The [development checklist](docs/milestones.md) lists what's been verified and what remains open. See the [requirements index](docs/requirements.md), [architecture](docs/architecture.md), [dependency evaluation](docs/dependencies.md), and [editing, mixing, and instrument validation](docs/m2-m3-validation.md).

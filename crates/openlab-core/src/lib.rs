@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, ensure};
+use openlab_dsp::Insert;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
+pub const NOTE_RELEASE_MS: u64 = 60;
 // Leave header room in a classic RIFF file containing two float32 channels.
 pub const MAX_TIMELINE_FRAMES: Frame = (u32::MAX as Frame - 128) / 8;
 
@@ -35,6 +37,52 @@ pub struct Track {
     pub gain_db: f32,
     pub muted: bool,
     pub clips: Vec<Clip>,
+    #[serde(default)]
+    pub kind: TrackKind,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default)]
+    pub output: Option<Uuid>,
+    #[serde(default)]
+    pub gain_points: Vec<GainPoint>,
+    #[serde(default)]
+    pub inserts: Vec<Insert>,
+    #[serde(default)]
+    pub notes: Vec<Note>,
+    #[serde(default)]
+    pub frozen: Option<Uuid>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    #[default]
+    Audio,
+    Bus,
+    Synth,
+    Drums,
+}
+
+impl TrackKind {
+    pub fn has_notes(self) -> bool {
+        matches!(self, Self::Synth | Self::Drums)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    pub start: Frame,
+    pub frames: Frame,
+    pub key: u8,
+    pub velocity: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GainPoint {
+    pub frame: Frame,
+    pub db: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +90,33 @@ pub struct Clip {
     pub id: Uuid,
     pub asset: Uuid,
     pub start: Frame,
+    #[serde(default)]
+    pub source_start: Frame,
+    #[serde(default)]
+    pub length: Option<Frame>,
+    #[serde(default)]
+    pub fade_in: Frame,
+    #[serde(default)]
+    pub fade_out: Frame,
+    #[serde(default)]
+    pub take: Option<Take>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Take {
+    pub group: Uuid,
+    pub active: bool,
+}
+
+impl Clip {
+    pub fn frames(&self, asset: &Asset) -> Frame {
+        self.length
+            .unwrap_or_else(|| asset.frames.saturating_sub(self.source_start))
+    }
+
+    pub fn audible(&self) -> bool {
+        self.take.is_none_or(|take| take.active)
+    }
 }
 
 impl Session {
@@ -89,28 +164,299 @@ impl Session {
                 (-60.0..=12.0).contains(&track.gain_db),
                 "Track gain is out of range"
             );
+            ensure!(
+                (-1.0..=1.0).contains(&track.pan),
+                "Track pan is out of range"
+            );
+            ensure!(
+                track.kind == TrackKind::Audio || track.clips.is_empty(),
+                "Only audio tracks can contain WAV clips"
+            );
+            ensure!(
+                track.kind.has_notes() || track.notes.is_empty(),
+                "Notes require a synth or drum track"
+            );
+            if let Some(id) = track.frozen {
+                ensure!(
+                    track.kind != TrackKind::Bus
+                        && self
+                            .assets
+                            .get(&id)
+                            .is_some_and(|asset| asset.channels == 2),
+                    "Frozen track is missing its stereo render"
+                );
+            }
+            for insert in &track.inserts {
+                insert.settings.validate()?;
+            }
+            ensure!(
+                track
+                    .gain_points
+                    .windows(2)
+                    .all(|p| p[0].frame < p[1].frame),
+                "Automation points must be ordered and unique"
+            );
+            for point in &track.gain_points {
+                ensure!(
+                    point.frame <= MAX_TIMELINE_FRAMES && (-60.0..=12.0).contains(&point.db),
+                    "Invalid gain automation point"
+                );
+            }
+            let note_limit = MAX_TIMELINE_FRAMES - release_frames(self.sample_rate);
+            for note in &track.notes {
+                ensure!(
+                    (1..=note_limit).contains(&note.frames)
+                        && note.start <= note_limit - note.frames
+                        && note.key < 128
+                        && (1..=127).contains(&note.velocity),
+                    "Invalid MIDI note"
+                );
+            }
+            let mut takes = BTreeMap::new();
             for clip in &track.clips {
                 ensure!(ids.insert(clip.id), "Duplicate track or clip ID");
                 let asset = self
                     .assets
                     .get(&clip.asset)
                     .context("Clip references an unknown asset")?;
+                let frames = clip.frames(asset);
                 ensure!(
-                    clip.start <= MAX_TIMELINE_FRAMES - asset.frames,
+                    (1..=asset.frames).contains(&frames)
+                        && clip.source_start <= asset.frames - frames,
+                    "Clip exceeds its source WAV"
+                );
+                ensure!(
+                    clip.start <= MAX_TIMELINE_FRAMES - frames,
                     "Clip exceeds the RIFF timeline limit"
                 );
+                ensure!(
+                    clip.fade_in <= frames && clip.fade_out <= frames,
+                    "Clip fade exceeds its length"
+                );
+                if let Some(take) = clip.take {
+                    *takes.entry(take.group).or_insert(0) += usize::from(take.active);
+                }
             }
+            ensure!(
+                takes.values().all(|&active| active == 1),
+                "Each take group needs one active take"
+            );
         }
+        self.render_order()?;
         Ok(())
+    }
+
+    pub fn upgrade(&mut self) -> Result<()> {
+        if self.schema_version == 1 {
+            self.schema_version = SCHEMA_VERSION;
+        }
+        self.validate()
     }
 
     pub fn end(&self) -> Frame {
         self.tracks
             .iter()
-            .flat_map(|track| &track.clips)
-            .map(|clip| clip.start + self.assets[&clip.asset].frames)
+            .map(|track| self.track_end(track))
             .max()
             .unwrap_or_default()
+    }
+
+    pub fn track_end(&self, track: &Track) -> Frame {
+        if let Some(id) = track.frozen {
+            return self.assets[&id].frames;
+        }
+        track
+            .clips
+            .iter()
+            .filter(|clip| clip.audible())
+            .map(|clip| clip.start + clip.frames(&self.assets[&clip.asset]))
+            .chain(
+                track
+                    .notes
+                    .iter()
+                    .map(|note| note.start + note.frames + release_frames(self.sample_rate)),
+            )
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// Return leaf-to-master processing order and the destination slot for every original track.
+    pub fn render_order(&self) -> Result<(Vec<usize>, Vec<Option<usize>>)> {
+        let slots: BTreeMap<_, _> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, track)| (track.id, i))
+            .collect();
+        ensure!(slots.len() == self.tracks.len(), "Duplicate track ID");
+        let mut waiting = vec![0; self.tracks.len()];
+        let mut outputs = Vec::with_capacity(self.tracks.len());
+        for track in &self.tracks {
+            let parent = if let Some(id) = track.output {
+                let &parent = slots.get(&id).context("Track output bus is missing")?;
+                ensure!(
+                    self.tracks[parent].kind == TrackKind::Bus,
+                    "Track outputs must target a bus"
+                );
+                waiting[parent] += 1;
+                Some(parent)
+            } else {
+                None
+            };
+            outputs.push(parent);
+        }
+        let mut leaves: VecDeque<_> = waiting
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &count)| (count == 0).then_some(i))
+            .collect();
+        let mut order = Vec::with_capacity(waiting.len());
+        while let Some(index) = leaves.pop_front() {
+            order.push(index);
+            if let Some(parent) = outputs[index] {
+                waiting[parent] -= 1;
+                if waiting[parent] == 0 {
+                    leaves.push_back(parent);
+                }
+            }
+        }
+        ensure!(
+            order.len() == self.tracks.len(),
+            "Bus routing would create feedback"
+        );
+        Ok((order, outputs))
+    }
+
+    pub fn split(&mut self, clip_id: Uuid, at: Frame) -> Result<Uuid> {
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|track| track.clips.iter().any(|clip| clip.id == clip_id))
+            .context("Clip is missing")?;
+        let index = track
+            .clips
+            .iter()
+            .position(|clip| clip.id == clip_id)
+            .unwrap();
+        let clip = &mut track.clips[index];
+        ensure!(clip.take.is_none(), "Keep the active take before splitting");
+        let length = clip.frames(&self.assets[&clip.asset]);
+        ensure!(
+            at > clip.start && at < clip.start + length,
+            "Place the playhead inside the clip"
+        );
+        let left = at - clip.start;
+        let right = length - left;
+        let id = Uuid::new_v4();
+        let other = Clip {
+            id,
+            start: at,
+            source_start: clip.source_start + left,
+            length: Some(right),
+            fade_in: 0,
+            fade_out: clip.fade_out.min(right),
+            take: None,
+            asset: clip.asset,
+        };
+        clip.length = Some(left);
+        clip.fade_in = clip.fade_in.min(left);
+        clip.fade_out = 0;
+        track.clips.insert(index + 1, other);
+        Ok(id)
+    }
+
+    pub fn trim(&mut self, clip_id: Uuid, at: Frame, trim_start: bool) -> Result<()> {
+        let clip = self
+            .tracks
+            .iter_mut()
+            .flat_map(|track| &mut track.clips)
+            .find(|clip| clip.id == clip_id)
+            .context("Clip is missing")?;
+        let before = clip.frames(&self.assets[&clip.asset]);
+        ensure!(
+            at > clip.start && at < clip.start + before,
+            "Place the playhead inside the clip"
+        );
+        let offset = at - clip.start;
+        let length = if trim_start {
+            clip.source_start += offset;
+            clip.start = at;
+            before - offset
+        } else {
+            offset
+        };
+        clip.length = Some(length);
+        clip.fade_in = clip.fade_in.min(length);
+        clip.fade_out = clip.fade_out.min(length);
+        Ok(())
+    }
+
+    pub fn select_take(&mut self, id: Uuid, clip: Uuid) -> Result<()> {
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|track| track.id == id)
+            .context("Track is missing")?;
+        let group = track
+            .clips
+            .iter()
+            .find(|item| item.id == clip)
+            .and_then(|item| item.take)
+            .context("Take is missing")?
+            .group;
+        for item in &mut track.clips {
+            if let Some(take) = &mut item.take
+                && take.group == group
+            {
+                take.active = item.id == clip;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep the selected take in the arrangement and retain other source WAVs in the asset catalog.
+    pub fn keep_take(&mut self, id: Uuid, clip: Uuid) -> Result<()> {
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|track| track.id == id)
+            .context("Track is missing")?;
+        let group = track
+            .clips
+            .iter()
+            .find(|item| item.id == clip && item.audible())
+            .and_then(|item| item.take)
+            .context("Select the active take first")?
+            .group;
+        track
+            .clips
+            .retain(|item| item.id == clip || item.take.is_none_or(|take| take.group != group));
+        track
+            .clips
+            .iter_mut()
+            .find(|item| item.id == clip)
+            .unwrap()
+            .take = None;
+        Ok(())
+    }
+
+    pub fn remove_clip(&mut self, id: Uuid) -> Result<()> {
+        for track in &mut self.tracks {
+            if let Some(i) = track.clips.iter().position(|clip| clip.id == id) {
+                let removed = track.clips.remove(i);
+                if let Some(take) = removed.take.filter(|take| take.active)
+                    && let Some(other) = track
+                        .clips
+                        .iter_mut()
+                        .filter_map(|clip| clip.take.as_mut())
+                        .find(|item| item.group == take.group)
+                {
+                    other.active = true;
+                }
+                return Ok(());
+            }
+        }
+        anyhow::bail!("Clip is missing")
     }
 
     pub fn insert_asset(
@@ -124,20 +470,53 @@ impl Session {
             !self.assets.contains_key(&id),
             "WAV is already in the project"
         );
-        let clip = Clip {
+        let mut clip = Clip {
             id: Uuid::new_v4(),
             asset: id,
             start,
+            source_start: 0,
+            length: None,
+            fade_in: 0,
+            fade_out: 0,
+            take: None,
         };
         let clip_id = clip.id;
         match track {
-            Some(id) => self
-                .tracks
-                .iter_mut()
-                .find(|track| track.id == id)
-                .context("The selected track no longer exists")?
-                .clips
-                .push(clip),
+            Some(id) => {
+                let track = self
+                    .tracks
+                    .iter_mut()
+                    .find(|track| track.id == id)
+                    .context("The selected track no longer exists")?;
+                ensure!(
+                    track.kind == TrackKind::Audio && track.frozen.is_none(),
+                    "Choose an unfrozen audio track for recording"
+                );
+                if let Some(index) = track.clips.iter().position(|item| item.start == start) {
+                    let group = if let Some(take) = track.clips[index].take {
+                        take.group
+                    } else {
+                        let group = Uuid::new_v4();
+                        track.clips[index].take = Some(Take {
+                            group,
+                            active: false,
+                        });
+                        group
+                    };
+                    for item in &mut track.clips {
+                        if let Some(take) = &mut item.take
+                            && take.group == group
+                        {
+                            take.active = false;
+                        }
+                    }
+                    clip.take = Some(Take {
+                        group,
+                        active: true,
+                    });
+                }
+                track.clips.push(clip);
+            }
             None => {
                 let mut track = Track::new(asset.name.clone());
                 track.clips.push(clip);
@@ -157,8 +536,20 @@ impl Track {
             gain_db: 0.0,
             muted: false,
             clips: Vec::new(),
+            kind: TrackKind::Audio,
+            pan: 0.0,
+            solo: false,
+            output: None,
+            gain_points: Vec::new(),
+            inserts: Vec::new(),
+            notes: Vec::new(),
+            frozen: None,
         }
     }
+}
+
+pub fn release_frames(rate: u32) -> Frame {
+    Frame::from(rate) * NOTE_RELEASE_MS / 1000
 }
 
 fn valid_name(name: &str) -> Result<()> {

@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
+openlab-dsp.workspace = true
 uuid.workspace = true
 
 [lints]

@@ -24,3 +24,9 @@ OpenLab's proposed core license is AGPL-3.0-or-later. Final selection and any co
 | UUID 1.29.3 | Anonymous project, track, clip and owned asset IDs. [UUID](https://github.com/uuid-rs/uuid). |
 | tempfile 3.27.0 | Sync staged files on the target volume, replace manifests atomically and publish new WAVs without clobbering an existing file. [tempfile](https://github.com/Stebalien/tempfile). |
 | rfd 0.17.2 | Native Windows open and save dialogs with window ownership and no default backend features. MIT. [rfd](https://github.com/PolyMeilex/rfd). |
+
+## M2 and M3 additions
+
+Midly 0.5.3 provides strict Standard MIDI File parsing and writing with default parallel parsing disabled. The locked release declares Unlicense. The Windows dependency policy allows that license for Midly. CLAP Extensions 0.2.0 supplies the audio-port queries in the isolated offline worker and declares MIT OR Apache-2.0. [Midly](https://github.com/kovaxis/midly) · [Clack](https://github.com/prokopyl/clack)
+
+The stock filter coefficients follow the W3C Audio EQ Cookbook by Robert Bristow-Johnson. The effects and instruments use numeric synthesis without external audio samples. [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/)

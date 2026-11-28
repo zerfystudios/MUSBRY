@@ -3,7 +3,7 @@
 mod session;
 mod stream;
 
-pub use session::{AssetTarget, OpenedProject, Project, RenderClip, Timeline};
+pub use session::{AssetTarget, OpenedProject, Project, RenderClip, RenderTrack, Timeline};
 pub use stream::{WavInfo, WavInput};
 
 use anyhow::{Context, Result, ensure};

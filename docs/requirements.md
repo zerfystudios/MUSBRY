@@ -54,3 +54,5 @@ The *OpenLab 1.0 Business Plan* is context for this engineering increment. Its p
 | §21 | Windows packaging, open-source release, legal clearance, compatibility, accessibility and go/no-go | M6 |
 
 Conditional integration decisions stay open for preset links and authorized project schema, seven distinct stems and model quality, unsupported hardware modes, model and pack distribution, and community catalog operations. Scope changes require owner approval. Conversational AI Engineer, streaming workspace, real-time collaboration, mobile/macOS/Linux releases, distribution, paid marketing services and the full public plugin SDK are deferred by the specification.
+
+The [M2/M3 validation report](m2-m3-validation.md) records evidence for the delivered slices of R-02/R-03, X-01, M-01/M-02, F-01/F-02 and V-01/V-02. The [development checklist](milestones.md) tracks the remaining acceptance gates.

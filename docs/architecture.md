@@ -9,9 +9,9 @@
 | `openlab-project` | Versioned JSON manifest, autosave snapshots, portable disk assets, streamed WAV reads and checkpointed recording I/O. |
 | `openlab-host` | Separate plugin probe supervisor and disposable worker processes. |
 | `openlab-testkit` | Deterministic signals and measurements shared with the tests and diagnostic. |
-| `openlab-core` | Session, track, clip, asset and sample-frame domain types. Tempo map and full command history remain pending. |
-| `openlab-dsp` | Planned stock processors and signal analysis. |
-| `openlab-midi` | Planned events, hardware and SMF. |
+| `openlab-core` | Session, editable source ranges, takes, bus validation, automation and frame-timed notes. |
+| `openlab-dsp` | Stock FX configuration, numeric parameter validation and audio processor state. |
+| `openlab-midi` | Standard MIDI File import with tempo conversion and note export. |
 | `openlab-tools` | Planned cancellable offline jobs and optional model workers. |
 | `openlab-library` | Planned presets, packs and migration transforms. |
 
@@ -33,10 +33,12 @@ The bounded playback worker reads WAVs in 1,024-frame blocks and fills about 250
 
 See [ADR 0003](adr/0003-frame-timeline-and-recovery.md) for the schema, autosave, media ownership and native file workflow. The UI snapshots small manifest edits synchronously. Audio capture, import copying, file streaming and mixdown run on workers. The studio allows one active operation while an audio or file worker owns a project snapshot.
 
-For a later processing graph, the control thread will validate routing and compile an ordered graph with preallocated buffers. Graph swaps occur at block boundaries, with retired graph ownership moving back to the control thread for destruction. MIDI and automation events carry in-block sample offsets. Plugin processing and analysis workers will have distinct lifecycle and scheduling budgets.
+The mixer snapshots a validated acyclic track-to-bus graph before playback or export. It accumulates each lane in stereo, runs stock inserts in order, then applies gain automation and pan before adding to the parent bus or master. Stateful inserts preroll when seeking and extend the render through their declared tails. The native callback still reads only from its bounded queue. MIDI notes are compiled into frame-ranged voices. Opening an existing schema 1 project migrates it in memory to schema 2.
+
+The project retains bounded undo and redo history in memory, with each action committing a fresh autosave revision. A freeze renders a source track from frame zero with its inserts. The original clips, MIDI notes and effects stay in the project, while the frozen WAV receives live fader, pan, and bus processing.
 
 ## Plugin boundary
 
-The probe resolves standard x64 bundles or module files, validates the Windows PE architecture and starts a separate process per module. That process obtains the real format factory, enumerates classes/descriptors, initializes actual instances and tears them down. A timeout or worker crash is a failed probe. Native plugin code runs with the user's privileges. M3 owns audio processing, editor lifecycle, scan cache, fingerprinting, crash recovery and shared-memory IPC design.
+The probe resolves standard x64 bundles or module files, validates the Windows PE architecture and starts a separate process per module. That process obtains the real format factory, enumerates classes/descriptors, initializes actual instances and tears them down. The offline diagnostic exercises stereo process callbacks with an explicit WAV and publishes the output only after a successful worker exit. Native plugin code runs with the user's privileges. Studio plugin inserts, editor lifecycle, scan cache, fingerprinting and real-time shared-memory IPC remain open.
 
-See [ADR 0001](adr/0001-native-foundation.md), [ADR 0002](adr/0002-plugin-probe.md) and the [dependency evaluation](dependencies.md).
+See [ADR 0001](adr/0001-native-foundation.md), [ADR 0002](adr/0002-plugin-probe.md), [ADR 0004](adr/0004-track-graph-and-offline-plugin-boundary.md) and the [dependency evaluation](dependencies.md).
