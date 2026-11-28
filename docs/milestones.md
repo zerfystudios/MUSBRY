@@ -1,0 +1,28 @@
+# Development checklist
+
+## M0 — Technical spikes
+
+- [x] Read the full development specification and record scope, governance questions and requirement IDs.
+- [x] Create the native Rust workspace, Cargo lock policy, architecture and ADRs.
+- [x] Select and document candidate dependencies and licensing and provenance questions.
+- [x] Implement a native audio-check window, short WAV capture and audition with Windows default endpoints.
+- [x] Implement bounded RT-to-worker handoff, WAV checkpointing, and explicit no-data, stream and overflow failures.
+- [x] Implement WASAPI render-endpoint loopback with correlation and timestamp estimates.
+- [x] Implement a separate Windows x64 VST3 and CLAP scan/initialization probe.
+- [x] Verify the native window, WASAPI loopback, real default capture, and replay with measured local evidence.
+- [x] Verify plugin lifecycle against real VST3 and CLAP effects and instruments.
+- [x] Measure startup, idle memory and observed callback sizes.
+- [x] Run and record automated Windows checks.
+- [ ] Validate an intentional music or speech recording and a cabled interface round-trip on reference hardware. Capture hardware, driver, sample rates, negotiated buffer sizes and listening notes. The local USB microphone smoke test is recorded in the validation report.
+- [ ] Review MSRV, renderer, exclusive/ASIO distribution route, host isolation, core license and proposed plugin exception before making release decisions.
+
+## Milestone backlog
+
+| Milestone | Exit evidence to collect |
+| --- | --- |
+| M1 · Internal 0.1 | Capture/playback, sample clock, disk assets, basic timeline, project save/recovery and WAV mixdown. G1/G2. |
+| M2 · Internal 0.2 | Editing and takes, buses and mixer, automation, freeze, MIDI framework, reversible edits and aligned export. |
+| M3 · Internal 0.3–0.4 | Stock processors and presets, VST3/CLAP host and isolation, stock instruments, piano roll and drums. Real plugin test matrix. G3. |
+| M4 · Internal 0.5–0.6 | OpenTune/OpenPitch, harmony, cleanup, migration, songwriting, themes and library. |
+| M5 · Internal 0.7–0.9 | OpenMix, OpenMaster, references, audio-to-MIDI, stem separation, creative tools, model licensing, performance and accessibility. G4/G5. |
+| M6 · 1.0 RC and public release | Beta musicians, fault testing, packaging and signing, notices and release documentation. Owner go/no-go. G6. |

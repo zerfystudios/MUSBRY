@@ -1,0 +1,24 @@
+[package]
+name = "openlab-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "openlab"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+eframe = { version = "=0.33.3", default-features = false, features = ["accesskit", "default_fonts"] }
+wgpu = { version = "=27.0.1", default-features = false, features = ["dx12", "wgsl"], optional = true }
+openlab-engine.workspace = true
+
+[features]
+default = ["renderer-glow"]
+renderer-wgpu = ["eframe/wgpu", "dep:wgpu"]
+renderer-glow = ["eframe/glow"]
+
+[lints]
+workspace = true

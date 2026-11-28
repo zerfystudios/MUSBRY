@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/openlab-app", "crates/openlab-engine", "crates/openlab-host", "crates/openlab-project", "crates/openlab-testkit"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+anyhow = "=1.0.105"
+cpal = "=0.18.1"
+hound = "=3.5.1"
+rtrb = "=0.4.1"
+openlab-engine = { path = "crates/openlab-engine" }
+openlab-project = { path = "crates/openlab-project" }
+openlab-testkit = { path = "crates/openlab-testkit" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

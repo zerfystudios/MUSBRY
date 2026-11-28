@@ -1,0 +1,31 @@
+name: Windows foundation
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup show
+      - run: cargo fmt --all -- --check
+      - run: cargo check --locked --workspace --all-targets --all-features
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --release --workspace
+      - name: RustSec advisories and Windows license policy
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'cargo-deny.tar.gz'
+          $expected = 'DA696B3647F5A661D599807CADB13ED120E56FB421EE3EF113082C274194572C'
+          Invoke-WebRequest -Uri 'https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-pc-windows-msvc.tar.gz' -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) { throw 'cargo-deny archive hash mismatch' }
+          tar.exe -xzf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & (Join-Path $env:RUNNER_TEMP 'cargo-deny-0.22.2-x86_64-pc-windows-msvc/cargo-deny.exe') --all-features check
+          exit $LASTEXITCODE

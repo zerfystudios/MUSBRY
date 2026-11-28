@@ -1,0 +1,209 @@
+#![forbid(unsafe_code)]
+
+mod capture;
+mod playback;
+
+use anyhow::{Context, Result};
+use cpal::traits::{DeviceTrait, HostTrait};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+pub const MAX_SECONDS: u32 = openlab_project::MAX_SECONDS;
+pub const WORKER_POLL: Duration = Duration::from_millis(3);
+const STALL: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Copy, Debug)]
+pub enum Input {
+    Default,
+    OutputLoopback,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CaptureOptions {
+    pub duration: Duration,
+    pub input: Input,
+}
+
+#[derive(Debug)]
+pub struct Report {
+    pub device: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: u64,
+    pub peak: f32,
+    pub callbacks: u64,
+    pub min_block: u64,
+    pub max_block: u64,
+    pub first_frame_ns: u64,
+    pub first_callback_ns: u64,
+    pub path: PathBuf,
+}
+
+#[derive(Default)]
+struct StreamStats {
+    failed: AtomicBool,
+    frames: AtomicU64,
+    peak_bits: AtomicU64,
+    callbacks: AtomicU64,
+    min_block: AtomicU64,
+    max_block: AtomicU64,
+    first_frame_ns: AtomicU64,
+    first_callback_ns: AtomicU64,
+}
+
+impl StreamStats {
+    fn observe_block(&self, frames: usize, frame_ns: u128, callback_ns: u128) {
+        if frames == 0 {
+            return;
+        }
+        if self.callbacks.fetch_add(1, Relaxed) == 0 {
+            self.first_frame_ns.store(frame_ns as u64, Relaxed);
+            self.first_callback_ns.store(callback_ns as u64, Relaxed);
+            self.min_block.store(frames as u64, Relaxed);
+        }
+        self.min_block.fetch_min(frames as u64, Relaxed);
+        self.max_block.fetch_max(frames as u64, Relaxed);
+    }
+
+    fn report(&self, device: String, format: &cpal::StreamConfig, path: PathBuf) -> Report {
+        Report {
+            device,
+            sample_rate: format.sample_rate,
+            channels: format.channels,
+            frames: self.frames.load(Relaxed),
+            peak: f32::from_bits(self.peak_bits.load(Relaxed) as u32),
+            callbacks: self.callbacks.load(Relaxed),
+            min_block: self.min_block.load(Relaxed),
+            max_block: self.max_block.load(Relaxed),
+            first_frame_ns: self.first_frame_ns.load(Relaxed),
+            first_callback_ns: self.first_callback_ns.load(Relaxed),
+            path,
+        }
+    }
+}
+
+pub struct Operation {
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<Result<Report>>>,
+}
+
+impl Operation {
+    fn start(job: impl FnOnce(Arc<AtomicBool>) -> Result<Report> + Send + 'static) -> Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker = thread::Builder::new()
+            .name("openlab-audio-control".into())
+            .spawn(move || job(worker_stop))?;
+        Ok(Self {
+            stop,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn record(path: PathBuf, options: CaptureOptions) -> Result<Self> {
+        Self::start(move |stop| capture::record(path, options, stop))
+    }
+
+    pub fn play(path: PathBuf) -> Result<Self> {
+        Self::start(move |stop| playback::play(path, stop))
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Relaxed);
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.worker.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    pub fn wait(mut self) -> Result<Report> {
+        Self::join(
+            self.worker
+                .take()
+                .context("The audio job has already ended")?,
+        )
+    }
+
+    fn join(worker: JoinHandle<Result<Report>>) -> Result<Report> {
+        worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("Audio worker panicked"))?
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(worker) = self.worker.take() {
+            let _ = Self::join(worker);
+        }
+    }
+}
+
+pub fn device_names() -> Result<(Vec<String>, Vec<String>)> {
+    let host = cpal::default_host();
+    let inputs = host.input_devices()?.map(|device| name(&device)).collect();
+    let outputs = host.output_devices()?.map(|device| name(&device)).collect();
+    Ok((inputs, outputs))
+}
+
+pub fn default_format(input: Input) -> Result<(String, u32, u16)> {
+    let (device, spec) = input_device(input)?;
+    Ok((name(&device), spec.sample_rate(), spec.channels()))
+}
+
+fn input_device(input: Input) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+    let host = cpal::default_host();
+    match input {
+        Input::Default => {
+            let device = host
+                .default_input_device()
+                .context("No default audio input")?;
+            let spec = device.default_input_config()?;
+            Ok((device, spec))
+        }
+        Input::OutputLoopback => {
+            let device = host
+                .default_output_device()
+                .context("No default audio output")?;
+            let spec = device.default_output_config()?;
+            Ok((device, spec))
+        }
+    }
+}
+
+fn name(device: &cpal::Device) -> String {
+    device
+        .description()
+        .map(|description| description.name().to_owned())
+        .unwrap_or_else(|_| "Unnamed audio endpoint".into())
+}
+
+fn retained_at(path: &Path) -> String {
+    format!("Check for a partial WAV at {}", path.display())
+}
+
+fn finite_sample(sample: f32) -> f32 {
+    if sample.is_normal() { sample } else { 0.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::finite_sample;
+
+    #[test]
+    fn preserves_float_headroom_and_removes_non_finite_and_subnormal_samples() {
+        assert_eq!(finite_sample(1.25), 1.25);
+        assert_eq!(finite_sample(-0.25), -0.25);
+        assert_eq!(finite_sample(f32::NAN), 0.0);
+        assert_eq!(finite_sample(f32::INFINITY), 0.0);
+        assert_eq!(finite_sample(f32::from_bits(1)), 0.0);
+    }
+}
