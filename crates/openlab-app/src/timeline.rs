@@ -26,12 +26,12 @@ pub struct View<'a> {
 
 pub struct ClipDrag {
     id: Uuid,
-    position: Frame,
+    origin_x: f32,
 }
 
 enum Edit {
     Mute(Uuid),
-    Move(Uuid, Frame),
+    Move(Uuid, Uuid, Frame),
     Gain(Uuid, f32),
     Pan(Uuid, f32),
     Solo(Uuid),
@@ -67,7 +67,16 @@ pub fn arrangement(
     });
     match (edit, state.record_mutes) {
         (Some(Edit::Mute(id)), Some(mutes)) => toggle_record_mute(mutes, id),
-        (Some(edit), _) => apply(project, edit, state.selected_clip)?,
+        (Some(edit), _) => {
+            let destination = match edit {
+                Edit::Move(_, destination, _) => Some(destination),
+                _ => None,
+            };
+            apply(project, edit, state.selected_clip)?;
+            if let Some(destination) = destination {
+                *state.selected_track = Some(destination);
+            }
+        }
         _ => {}
     }
     Ok(import)
@@ -258,7 +267,7 @@ pub fn inspector(
                         )
                         .clicked()
                     {
-                        edit = Some(Edit::Move(clip.id, state.cursor));
+                        edit = Some(Edit::Move(clip.id, track.id, state.cursor));
                     }
                     if ui
                         .add_enabled(
@@ -465,7 +474,20 @@ fn draw_grid(
     let first = (frame_of(visible.left()) as f64 / (rate * interval)).floor() as u64;
     let last = (frame_of(visible.right()) as f64 / (rate * interval)).ceil() as u64;
     let shown_first = first / step * step;
-    let grid_bottom = (area.top() + RULER + ROW * rows).min(area.bottom());
+    let lane_top = area.top() + RULER;
+    let grid_bottom = (lane_top + ROW * rows).min(area.bottom());
+    let lanes = Rect::from_min_max(
+        egui::pos2(start, lane_top),
+        egui::pos2(area.right(), grid_bottom),
+    )
+    .intersect(visible);
+    let clip_rect = |at: Frame, length: Frame, top: f32| {
+        let left = x_of(at);
+        Rect::from_min_max(
+            egui::pos2(left, top + 7.),
+            egui::pos2(x_of(at + length).max(left + 3.), top + ROW - 7.),
+        )
+    };
     for tick in (shown_first..=last).step_by(step as usize) {
         let seconds = tick as f64 * interval;
         let sample = (seconds * rate).round() as Frame;
@@ -501,8 +523,12 @@ fn draw_grid(
             }
         }
     }
+    if state.busy || ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        *state.drag = None;
+    }
+    let mut clip_preview = None;
     for (index, track) in session.tracks.iter().enumerate() {
-        let y = area.top() + RULER + ROW * index as f32;
+        let y = lane_top + ROW * index as f32;
         let row = Rect::from_min_size(egui::pos2(area.left(), y), egui::vec2(area.width(), ROW));
         let active_drag = state.drag.as_ref().map(|drag| drag.id);
         if !row.intersects(visible) && !track.clips.iter().any(|clip| Some(clip.id) == active_drag)
@@ -539,8 +565,13 @@ fn draw_grid(
             FontId::monospace(11.),
             ink,
         );
+        let row_select = ui.interact(
+            row.intersect(viewport),
+            ui.id().with((track.id, "select_track")),
+            egui::Sense::click(),
+        );
         let title = Rect::from_min_size(header.min + egui::vec2(33., 5.), egui::vec2(123., 26.));
-        if ui
+        let title_clicked = ui
             .put(
                 title,
                 egui::Button::new(RichText::new(&track.name).strong())
@@ -548,9 +579,8 @@ fn draw_grid(
                     .frame(false),
             )
             .on_hover_text(format!("{} · {kind}", track.name))
-            .clicked()
-            && !state.busy
-        {
+            .clicked();
+        if (title_clicked || row_select.clicked()) && !state.busy {
             *state.selected_track = Some(track.id);
             *state.selected_clip = None;
         }
@@ -643,16 +673,8 @@ fn draw_grid(
         }
         for clip in &track.clips {
             let asset = &session.assets[&clip.asset];
-            let start = state
-                .drag
-                .as_ref()
-                .filter(|drag| drag.id == clip.id)
-                .map_or(clip.start, |drag| drag.position);
             let length = clip.frames(asset);
-            let rect = Rect::from_min_max(
-                egui::pos2(x_of(start), y + 7.0),
-                egui::pos2(x_of(start + length).max(x_of(start) + 3.0), y + ROW - 7.0),
-            );
+            let rect = clip_rect(clip.start, length, y);
             if !rect.intersects(visible) && Some(clip.id) != active_drag {
                 continue;
             }
@@ -670,23 +692,48 @@ fn draw_grid(
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, !state.busy, &asset.name)
             });
-            if response.clicked() || response.drag_started() {
+            let started = response.drag_started_by(egui::PointerButton::Primary);
+            if response.clicked() || started {
                 *state.selected_clip = Some(clip.id);
                 *state.selected_track = Some(track.id);
             }
-            if let Some(delta) = response.total_drag_delta() {
-                let shift = f64::from(delta.x) / points_per_frame;
-                let position = (clip.start as f64 + shift).round().max(0.0) as Frame;
+            if started && let Some(press) = ui.input(|input| input.pointer.press_origin()) {
                 *state.drag = Some(ClipDrag {
                     id: clip.id,
-                    position: position.min(MAX_TIMELINE_FRAMES - length),
+                    origin_x: press.x - start,
                 });
             }
-            if response.drag_stopped()
-                && let Some(drag) = state.drag.take()
-                && drag.position != clip.start
-            {
-                edit = Some(Edit::Move(clip.id, drag.position));
+            if let Some(drag) = state.drag.as_ref().filter(|drag| drag.id == clip.id) {
+                let dropped = response.drag_stopped_by(egui::PointerButton::Primary);
+                let target = response
+                    .interact_pointer_pos()
+                    .or_else(|| ui.input(|input| input.pointer.interact_pos()))
+                    .filter(|pos| lanes.contains(*pos))
+                    .and_then(|pos| {
+                        let row = ((pos.y - lane_top) / ROW).floor() as usize;
+                        let target = session
+                            .tracks
+                            .get(row)
+                            .filter(|track| track.accepts_audio())?;
+                        let dx = f64::from(pos.x - start - drag.origin_x) / points_per_frame;
+                        let at = (clip.start as f64 + dx)
+                            .round()
+                            .clamp(0., (MAX_TIMELINE_FRAMES - length) as f64)
+                            as Frame;
+                        Some((row, target.id, at))
+                    });
+                if dropped {
+                    *state.drag = None;
+                    if let Some((_, target, at)) = target
+                        && (target != track.id || at != clip.start)
+                    {
+                        edit = Some(Edit::Move(clip.id, target, at));
+                    }
+                } else if let Some((row, _, at)) = target {
+                    let preview = clip_rect(at, length, lane_top + ROW * row as f32);
+                    clip_preview =
+                        Some((preview, crate::design::lane_ink(row), asset.name.as_str()));
+                }
             }
             let selected = Some(clip.id) == *state.selected_clip;
             let live = !muted && clip.audible();
@@ -808,6 +855,22 @@ fn draw_grid(
                 );
             }
         }
+    }
+    if let Some((rect, ink, name)) = clip_preview {
+        painter.rect_filled(rect, 4, ink.gamma_multiply(0.62));
+        painter.rect_stroke(rect, 4, Stroke::new(1_f32, ink), egui::StrokeKind::Inside);
+        if rect.width() > 18. {
+            painter.with_clip_rect(rect.intersect(visible)).text(
+                rect.left_top() + egui::vec2(6., 8.),
+                egui::Align2::LEFT_CENTER,
+                name,
+                FontId::proportional(13.),
+                Color32::WHITE,
+            );
+        }
+    }
+    if !ui.input(|input| input.pointer.primary_down()) {
+        *state.drag = None;
     }
     let cursor = *state.cursor;
     for section in &session.sections {
@@ -967,18 +1030,21 @@ fn apply(project: &mut Project, edit: Edit, selected_clip: &mut Option<Uuid>) ->
                     _ => unreachable!(),
                 }
             }
-            Edit::Move(id, _) | Edit::Fade(id, _, _) => {
+            Edit::Move(id, destination, start) => {
+                session.move_clip(id, destination, start)?;
+                return Ok(Some(id));
+            }
+            Edit::Fade(id, frames, fade_in) => {
                 let clip = session
                     .tracks
                     .iter_mut()
                     .flat_map(|track| &mut track.clips)
                     .find(|clip| clip.id == id)
                     .context("Clip no longer exists")?;
-                match edit {
-                    Edit::Move(_, start) => clip.start = start,
-                    Edit::Fade(_, frames, true) => clip.fade_in = frames,
-                    Edit::Fade(_, frames, false) => clip.fade_out = frames,
-                    _ => unreachable!(),
+                if fade_in {
+                    clip.fade_in = frames;
+                } else {
+                    clip.fade_out = frames;
                 }
             }
             Edit::Remove(id) => session.remove_clip(id)?,

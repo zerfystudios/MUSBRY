@@ -35,6 +35,7 @@
 
 - [x] Add schema 2 migration and non-destructive split, playhead trim, duplicate, fades, and source retention.
 - [x] Add durable edit transactions and session undo/redo.
+- [x] Delete selected tracks from the keyboard and move clips between unfrozen audio tracks with undo and redo.
 - [x] Add alternate takes, track mute/solo/pan, nested bus outputs, interpolated gain automation and pre-fader freeze/unfreeze.
 - [x] Add frame-based notes, Standard MIDI File import and export, and rendered MIDI.
 - [x] Display audio overviews at the clip source offset, add a dedicated track console, and meter real device input and output.

@@ -39,7 +39,7 @@ See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 
 1. Click **New project** and choose a name and location. OpenLab creates a folder with a `.openlab` extension. To reopen it, choose `Project.openlab` inside that folder.
 2. Click **Record**, then **Stop** to keep the take. Existing tracks play under the recording. Use **M** on a track or **Mute** in the mix console to change what you hear for that take. Import a WAV or drop a WAV or Standard MIDI File into the arrangement. Click or drag the ruler to move the playhead before or during playback. The **Bars** button switches to elapsed time, and the grid BPM also controls the MIDI editor grid.
-3. Drag clips to position them. Each track header has FX, mute, solo, gain and pan controls. Select a clip and open **Clip controls** for trim, split and other edits. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
+3. Drag audio clips along the timeline or onto another unfrozen audio track. Each track header has FX, mute, solo, gain and pan controls. Select a clip and open **Clip controls** for trim, split and other edits. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
 4. Click **Save** or press **Ctrl+S**. **Export WAV** creates a new stereo float32 WAV from frame zero through the end of the arrangement.
 
 This build uses the Windows default audio devices. The project starts at the default output rate, with a 48 kHz fallback for offline work. Import mono or stereo WAVs from 8 to 192 kHz, including 44.1 kHz and 32 kHz. OpenLab makes a project-rate copy and preserves the original file. Recording and playback also convert between the project rate and the Windows devices’ rates within that range. Playback and recording use the default Windows device clocks. Captured takes stay anchored to where recording started. Import, freeze and offline rendering require stopped transport. After an interrupted session, the app can open a newer autosave for review and offer a **Recover take** button for readable recordings outside the manifest.
@@ -49,7 +49,7 @@ This build uses the Windows default audio devices. The project starts at the def
 - Select a clip and set the playhead to split, trim, or move it. **Clip edit** also offers short fades and duplication. Record again at the same frame on an audio track to add an alternate under **Takes**.
 - Select a track for pan, solo, gain automation, and inserts. Add a **Bus** from **Add track** and choose it in another track’s **Output** menu. **Freeze track** prints the originals and inserts to a managed WAV while leaving mixer controls available. **Unfreeze** restores the live sources.
 - Add a **Synth track** or **Drum track** and click the grid to create notes. Select an occupied cell to set length or velocity. The **MIDI** menu imports and exports Standard MIDI Files.
-- Press **Ctrl+Z** or **Ctrl+Shift+Z** to undo or redo edits within the open session. OpenLab keeps all project-owned source WAVs.
+- Click a track header and press **Delete** to remove the track. Press **Ctrl+Z** or **Ctrl+Shift+Z** to undo or redo edits within the open session. OpenLab keeps all project-owned source WAVs.
 
 Run `openlab.exe --audio-check` to open the original standalone device diagnostic.
 

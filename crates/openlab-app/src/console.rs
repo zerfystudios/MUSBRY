@@ -67,6 +67,7 @@ pub fn show(
     ui: &mut egui::Ui,
     project: &mut Project,
     selected: &mut Option<Uuid>,
+    selected_clip: &mut Option<Uuid>,
     editors: &mut Editors,
     view: View<'_>,
 ) -> Result<()> {
@@ -121,6 +122,7 @@ pub fn show(
                                     .clicked()
                                 {
                                     *selected = Some(track.id);
+                                    *selected_clip = None;
                                 }
                                 let mut gain = track.gain_db;
                                 let mut pan = track.pan;
@@ -198,6 +200,9 @@ pub fn show(
                                     )
                                     .clicked()
                                 {
+                                    if *selected != Some(track.id) {
+                                        *selected_clip = None;
+                                    }
                                     *selected = Some(track.id);
                                     editors.rack = true;
                                 }

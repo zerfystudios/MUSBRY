@@ -14,6 +14,10 @@ The optional large-file test runs with `cargo test --locked -p openlab-engine --
 
 Run `scripts/package-preview.ps1` after the locked Windows release build. The script requires Cargo for the local dependency and notice inventory and creates a new ZIP under target. Extract it locally and compare the three EXE files against the included SHA256SUMS.txt. Public release gates remain on the project checklist.
 
+## Arrangement editing
+
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-arrangement-edits.ps1` on Windows. It checks cross-track dragging, invalid drops, track deletion, and the Undo and Redo shortcuts against the saved project.
+
 ## Live transport
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-live.ps1` on Windows with default input and output devices. Pass `-ProjectRate 44100 -SourceRate 32000` to exercise mismatched-rate import and device I/O. The test checks a ruler click and drag during playback, gain and FX edits, track creation, simultaneous microphone capture with backing, and per-take mute and unmute from the arrangement and console. It records a short local microphone fixture in its artifacts directory.

@@ -134,6 +134,7 @@ enum Action {
     Import,
     Export,
     AddTrack(TrackKind),
+    DeleteTrack(Uuid),
     Undo,
     Redo,
     MidiImport,
@@ -254,7 +255,11 @@ impl Studio {
             None => true,
             Some(Job::Play(_)) => matches!(
                 action,
-                Action::Save | Action::Undo | Action::Redo | Action::AddTrack(_)
+                Action::Save
+                    | Action::Undo
+                    | Action::Redo
+                    | Action::AddTrack(_)
+                    | Action::DeleteTrack(_)
             ),
             Some(Job::Record(..)) => matches!(action, Action::Save),
             _ => false,
@@ -578,18 +583,30 @@ impl Studio {
                     .context("Create or open a project first")?;
                 let undo = matches!(action, Action::Undo);
                 project.step_history(undo)?;
-                if let Some(id) = self.selected_track {
-                    let exists = project.session().tracks.iter().find(|track| track.id == id);
-                    if exists.is_none() {
-                        self.selected_track = None;
-                    }
-                    if self.selected_clip.is_some_and(|clip| {
-                        exists.is_none_or(|track| !track.clips.iter().any(|item| item.id == clip))
-                    }) {
+                let tracks = &project.session().tracks;
+                if let Some(clip) = self.selected_clip {
+                    if let Some(track) = tracks
+                        .iter()
+                        .find(|track| track.clips.iter().any(|item| item.id == clip))
+                    {
+                        self.selected_track = Some(track.id);
+                    } else {
                         self.selected_clip = None;
                     }
                 }
+                self.selected_track = self
+                    .selected_track
+                    .filter(|id| tracks.iter().any(|track| track.id == *id));
+                self.drag = None;
                 self.set_status(if undo { "Edit undone" } else { "Edit redone" });
+            }
+            Action::DeleteTrack(id) => {
+                let project = self.project.as_mut().context("Project is closed")?;
+                project.edit(|session| session.remove_track(id))?;
+                self.selected_track = None;
+                self.selected_clip = None;
+                self.drag = None;
+                self.set_status("Track deleted");
             }
             Action::Play => {
                 let project = self
@@ -648,11 +665,11 @@ impl Studio {
                         id: target.id,
                         start: self.cursor,
                         track: self.selected_track.filter(|id| {
-                            project.session().tracks.iter().any(|track| {
-                                track.id == *id
-                                    && track.kind == TrackKind::Audio
-                                    && track.frozen.is_none()
-                            })
+                            project
+                                .session()
+                                .tracks
+                                .iter()
+                                .any(|track| track.id == *id && track.accepts_audio())
                         }),
                         name,
                     },
@@ -1113,7 +1130,10 @@ impl eframe::App for Studio {
         {
             action = Some(Action::Save);
         }
-        if self.project.is_some() && !ctx.wants_keyboard_input() {
+        let editing_text = ctx
+            .memory(|memory| memory.focused())
+            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
+        if self.project.is_some() && !editing_text && !editing_blocked {
             if ctx.input_mut(|input| {
                 input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::Z)
             }) {
@@ -1121,6 +1141,14 @@ impl eframe::App for Studio {
             } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Z))
             {
                 action = Some(Action::Undo);
+            } else if matches!(self.page, Page::Arrange | Page::Console)
+                && self.selected_clip.is_none()
+                && self.drag.is_none()
+                && let Some(track) = self.selected_track
+                && ctx
+                    .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
+            {
+                action = Some(Action::DeleteTrack(track));
             }
         }
         if !ctx.wants_keyboard_input()
@@ -1581,6 +1609,7 @@ impl eframe::App for Studio {
                                 ui,
                                 project,
                                 &mut self.selected_track,
+                                &mut self.selected_clip,
                                 &mut self.editors,
                                 crate::console::View {
                                     busy: mix_blocked,

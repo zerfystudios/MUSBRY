@@ -495,6 +495,83 @@ impl Session {
         Ok(())
     }
 
+    pub fn remove_track(&mut self, id: Uuid) -> Result<()> {
+        let index = self
+            .tracks
+            .iter()
+            .position(|track| track.id == id)
+            .context("Track is missing")?;
+        let removed = self.tracks.remove(index);
+        for track in &mut self.tracks {
+            if track.output == Some(id) {
+                track.output = removed.output;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn move_clip(&mut self, id: Uuid, destination: Uuid, start: Frame) -> Result<()> {
+        let (source, index) = self
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(source, track)| {
+                track
+                    .clips
+                    .iter()
+                    .position(|clip| clip.id == id)
+                    .map(|index| (source, index))
+            })
+            .context("Clip is missing")?;
+        let target = self
+            .tracks
+            .iter()
+            .position(|track| track.id == destination)
+            .context("Destination track is missing")?;
+        ensure!(
+            self.tracks[source].frozen.is_none() && self.tracks[target].accepts_audio(),
+            "Choose an unfrozen audio track"
+        );
+
+        let clip = &self.tracks[source].clips[index];
+        ensure!(
+            start <= MAX_TIMELINE_FRAMES - clip.frames(&self.assets[&clip.asset]),
+            "Clip exceeds the RIFF timeline limit"
+        );
+        if source == target {
+            self.tracks[source].clips[index].start = start;
+            return Ok(());
+        }
+
+        // Move the take group together so alternate takes remain available at the new track.
+        let group = clip.take.map(|take| take.group);
+        let offset = start as i64 - clip.start as i64;
+        let belongs = |item: &Clip| {
+            item.id == id
+                || group.is_some_and(|group| item.take.is_some_and(|take| take.group == group))
+        };
+        let mut members = Vec::new();
+        for member in self.tracks[source]
+            .clips
+            .iter()
+            .filter(|item| belongs(item))
+        {
+            let position = member
+                .start
+                .checked_add_signed(offset)
+                .filter(|&position| {
+                    position <= MAX_TIMELINE_FRAMES - member.frames(&self.assets[&member.asset])
+                })
+                .context("An alternate take falls outside the timeline at that position")?;
+            let mut member = member.clone();
+            member.start = position;
+            members.push(member);
+        }
+        self.tracks[source].clips.retain(|item| !belongs(item));
+        self.tracks[target].clips.extend(members);
+        Ok(())
+    }
+
     pub fn remove_clip(&mut self, id: Uuid) -> Result<()> {
         for track in &mut self.tracks {
             if let Some(i) = track.clips.iter().position(|clip| clip.id == id) {
@@ -545,7 +622,7 @@ impl Session {
                     .find(|track| track.id == id)
                     .context("The selected track no longer exists")?;
                 ensure!(
-                    track.kind == TrackKind::Audio && track.frozen.is_none(),
+                    track.accepts_audio(),
                     "Choose an unfrozen audio track for recording"
                 );
                 if let Some(index) = track.clips.iter().position(|item| item.start == start) {
@@ -585,6 +662,10 @@ impl Session {
 }
 
 impl Track {
+    pub fn accepts_audio(&self) -> bool {
+        self.kind == TrackKind::Audio && self.frozen.is_none()
+    }
+
     pub fn new(name: String) -> Self {
         Self {
             id: Uuid::new_v4(),

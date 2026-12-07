@@ -36,6 +36,105 @@ fn imports_a_lower_rate_wav_as_project_rate_media_without_mutating_the_source() 
     assert_eq!(std::fs::read(source).unwrap(), original);
 }
 
+#[test]
+fn moving_a_clip_across_tracks_keeps_edits_and_take_history() {
+    use openlab_core::{Track, TrackKind};
+    let folder = tempfile::tempdir().unwrap();
+    let mut project =
+        Project::create(&folder.path().join("Song.openlab"), "Song".into(), 48_000).unwrap();
+    let first = project.next_asset().unwrap();
+    sample(&first.path, 48_000);
+    let alternate = project.next_asset().unwrap();
+    sample(&alternate.path, 48_000);
+    let clip = project
+        .attach(first.id, "Original".into(), None, 100)
+        .unwrap();
+    let source = project.session().tracks[0].id;
+    let active = project
+        .attach(alternate.id, "Alternate".into(), Some(source), 100)
+        .unwrap();
+    let processed = project.next_asset().unwrap();
+    sample(&processed.path, 48_000);
+    project
+        .attach_processed(active, processed.id, "Tuned".into())
+        .unwrap();
+
+    let destination = Track::new("Lead".into());
+    let id = destination.id;
+    let mut bus = Track::new("Bus".into());
+    bus.kind = TrackKind::Bus;
+    let bus_id = bus.id;
+    project
+        .edit(|s| {
+            s.tracks[0].clips[1].fade_out = 1;
+            s.tracks.extend([destination, bus]);
+            Ok(())
+        })
+        .unwrap();
+
+    let before = project.session().clone();
+    assert!(project.edit(|s| s.move_clip(active, bus_id, 200)).is_err());
+    assert_eq!(project.session(), &before);
+    project.edit(|s| s.move_clip(active, id, 240)).unwrap();
+    let after = project.session().tracks.clone();
+    assert!(after[0].clips.is_empty());
+    assert_eq!(after[1].clips.len(), 2);
+    assert_eq!(after[1].clips[0].id, clip);
+    assert_eq!(after[1].clips[1].id, active);
+    for (old, moved) in before.tracks[0].clips.iter().zip(&after[1].clips) {
+        let mut expected = old.clone();
+        expected.start = 240;
+        assert_eq!(*moved, expected);
+    }
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks, before.tracks);
+    project.step_history(false).unwrap();
+    assert_eq!(project.session().tracks, after);
+}
+
+#[test]
+fn deleting_a_track_reconnects_bus_routes_and_undo_restores_the_track() {
+    use openlab_core::{Track, TrackKind};
+    let folder = tempfile::tempdir().unwrap();
+    let mut project =
+        Project::create(&folder.path().join("Song.openlab"), "Song".into(), 48_000).unwrap();
+    let asset = project.next_asset().unwrap();
+    sample(&asset.path, 48_000);
+    let clip = project.attach(asset.id, "Lead".into(), None, 0).unwrap();
+    let lead = project.session().tracks[0].id;
+    let mut bus = Track::new("Vocals".into());
+    bus.kind = TrackKind::Bus;
+    let bus_id = bus.id;
+    let mut parent = Track::new("Mix".into());
+    parent.kind = TrackKind::Bus;
+    let parent_id = parent.id;
+    bus.output = Some(parent_id);
+    project
+        .edit(|s| {
+            s.tracks[0].output = Some(bus_id);
+            s.tracks[0].gain_db = -3.;
+            s.tracks.extend([bus, parent]);
+            Ok(())
+        })
+        .unwrap();
+    let original_tracks = project.session().tracks.clone();
+
+    project.edit(|s| s.remove_track(bus_id)).unwrap();
+    assert_eq!(project.session().tracks[0].output, Some(parent_id));
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks, original_tracks);
+
+    project.edit(|s| s.remove_track(lead)).unwrap();
+    assert_eq!(project.session().tracks.len(), 2);
+    assert!(project.session().assets.contains_key(&asset.id));
+    assert!(asset.path.is_file());
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks, original_tracks);
+    assert_eq!(project.source_clip(clip).unwrap().path, asset.path);
+    project.step_history(false).unwrap();
+    assert_eq!(project.session().tracks.len(), 2);
+}
+
 fn sample(path: &Path, rate: u32) {
     let mut wav = RecordingWav::create(path, rate, 1).unwrap();
     wav.write([0.25, 0.0]).unwrap();
