@@ -6,9 +6,11 @@ compile_error!("Enable renderer-glow or renderer-wgpu for the native app");
 mod console;
 mod design;
 mod editors;
+mod plugins;
 mod preferences;
 mod studio;
 mod timeline;
+mod vocal;
 mod waveforms;
 mod workspaces;
 

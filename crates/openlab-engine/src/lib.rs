@@ -7,7 +7,9 @@ mod instrument;
 mod melody;
 pub use melody::extract_melody;
 mod mix;
+mod pitch;
 mod playback;
+pub use pitch::{PitchEdit, PitchRegion, PitchSettings, Scale, analyze_pitch, render_pitch};
 
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait};

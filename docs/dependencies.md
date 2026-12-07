@@ -31,6 +31,10 @@ The audio analysis worker uses pinned ebur128 0.1.10 (MIT) with integrated loudn
 
 The monophonic pitch estimator is an original implementation of a normalized difference method inspired by YIN. It runs locally and loads no model or external audio. The Night Drive MIDI parts, cover artwork and application icon were authored for this project. [De Cheveigné and Kawahara, 2002](https://pubmed.ncbi.nlm.nih.gov/12002874/)
 
+## Vocal production additions
+
+OpenTune and OpenPitch use audio-stretch 0.1.0 (MIT), NeoDSP's Rust port of Signalsmith Stretch 1.3.2. The local worker uses exact-length phase-vocoder processing with optional formant compensation. Retain the upstream attribution notice in binary packaging. Pitch detection uses the existing OpenLab implementation inspired by YIN. The factory chains are original parameter combinations built from OpenLab's stock DSP. DISTRHO MVerb from DPF Plugins v1.7 is an external QA module. The preview does not redistribute it. [audio-stretch](https://docs.rs/audio-stretch/0.1.0/audio_stretch/) · [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) · [DPF Plugins v1.7](https://github.com/DISTRHO/DPF-Plugins/releases/tag/v1.7)
+
 ## M2 and M3 additions
 
 Midly 0.5.3 provides strict Standard MIDI File parsing and writing with default parallel parsing disabled. The locked release declares Unlicense. The Windows dependency policy allows that license for Midly. CLAP Extensions 0.2.0 supplies the audio-port queries in the isolated offline worker and declares MIT OR Apache-2.0. [Midly](https://github.com/kovaxis/midly) · [Clack](https://github.com/prokopyl/clack)

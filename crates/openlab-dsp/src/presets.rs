@@ -1,0 +1,199 @@
+use crate::Effect::{self, *};
+
+pub const FACTORY_CHAINS: &[(&str, &[Effect])] = &[
+    (
+        "Vocal • Clear Lead",
+        &[
+            HighPass { hz: 82., q: 0.707 },
+            PeakEq {
+                hz: 280.,
+                q: 1.2,
+                db: -2.6,
+            },
+            Compressor {
+                threshold: -21.,
+                ratio: 3.,
+                attack_ms: 14.,
+                release_ms: 95.,
+                makeup: 2.5,
+            },
+            PeakEq {
+                hz: 3800.,
+                q: 0.9,
+                db: 2.1,
+            },
+        ],
+    ),
+    (
+        "Vocal • Late Night",
+        &[
+            HighPass { hz: 110., q: 0.707 },
+            Compressor {
+                threshold: -23.,
+                ratio: 3.7,
+                attack_ms: 8.,
+                release_ms: 135.,
+                makeup: 2.,
+            },
+            LowPass {
+                hz: 8200.,
+                q: 0.707,
+            },
+            Delay {
+                ms: 375.,
+                feedback: 0.34,
+                mix: 0.21,
+            },
+        ],
+    ),
+    (
+        "Vocal • Close & Warm",
+        &[
+            HighPass { hz: 66., q: 0.707 },
+            PeakEq {
+                hz: 220.,
+                q: 0.8,
+                db: 1.6,
+            },
+            PeakEq {
+                hz: 5500.,
+                q: 1.1,
+                db: -2.5,
+            },
+            Compressor {
+                threshold: -18.,
+                ratio: 2.3,
+                attack_ms: 25.,
+                release_ms: 150.,
+                makeup: 1.5,
+            },
+        ],
+    ),
+    (
+        "Drums • Pocket Punch",
+        &[
+            HighPass { hz: 30., q: 0.707 },
+            PeakEq {
+                hz: 95.,
+                q: 1.0,
+                db: 2.5,
+            },
+            Compressor {
+                threshold: -13.,
+                ratio: 4.,
+                attack_ms: 27.,
+                release_ms: 75.,
+                makeup: 1.,
+            },
+            SoftClip {
+                drive_db: 3.,
+                mix: 0.24,
+            },
+        ],
+    ),
+    (
+        "Bass • Low & Locked",
+        &[
+            HighPass { hz: 31., q: 0.707 },
+            PeakEq {
+                hz: 130.,
+                q: 1.05,
+                db: 1.7,
+            },
+            Compressor {
+                threshold: -20.,
+                ratio: 4.5,
+                attack_ms: 18.,
+                release_ms: 115.,
+                makeup: 1.,
+            },
+            LowPass {
+                hz: 4100.,
+                q: 0.707,
+            },
+        ],
+    ),
+    (
+        "Keys • Tape Echo",
+        &[
+            HighPass { hz: 145., q: 0.707 },
+            LowPass {
+                hz: 6900.,
+                q: 0.707,
+            },
+            SoftClip {
+                drive_db: 5.,
+                mix: 0.18,
+            },
+            Delay {
+                ms: 188.,
+                feedback: 0.42,
+                mix: 0.29,
+            },
+        ],
+    ),
+    (
+        "Guitar • Slap Room",
+        &[
+            HighPass { hz: 110., q: 0.707 },
+            PeakEq {
+                hz: 2900.,
+                q: 1.1,
+                db: 1.9,
+            },
+            SoftClip {
+                drive_db: 4.,
+                mix: 0.15,
+            },
+            Delay {
+                ms: 101.,
+                feedback: 0.13,
+                mix: 0.20,
+            },
+        ],
+    ),
+    (
+        "Mix • Gentle Glue",
+        &[
+            HighPass { hz: 30., q: 0.707 },
+            PeakEq {
+                hz: 310.,
+                q: 1.,
+                db: -0.7,
+            },
+            Compressor {
+                threshold: -12.,
+                ratio: 1.6,
+                attack_ms: 33.,
+                release_ms: 175.,
+                makeup: 0.7,
+            },
+        ],
+    ),
+];
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_factory_chain_validates_and_changes_a_stereo_signal() {
+        use super::*;
+        use crate::Processor;
+        for (name, effects) in FACTORY_CHAINS {
+            let mut processors: Vec<_> = effects
+                .iter()
+                .map(|e| Processor::new(*e, 48000).unwrap())
+                .collect();
+            let mut difference = 0.;
+            for i in 0..4800 {
+                let x = 0.43 * (i as f64 * 0.07).sin() + 0.18 * (i as f64 * 1.5).sin();
+                let mut output = [x, -x];
+                for p in &mut processors {
+                    output = p.process(output);
+                }
+                assert!(output.iter().all(|s| s.is_finite()), "{name}");
+                difference += (output[0] - x).abs();
+            }
+            assert!(difference > 0.1, "{name}");
+        }
+    }
+}

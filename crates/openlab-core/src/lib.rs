@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 pub const NOTE_RELEASE_MS: u64 = 60;
 // Leave header room in a classic RIFF file containing two float32 channels.
 pub const MAX_TIMELINE_FRAMES: Frame = (u32::MAX as Frame - 128) / 8;
@@ -105,6 +105,15 @@ pub struct Clip {
     pub fade_out: Frame,
     #[serde(default)]
     pub take: Option<Take>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub processed: Option<ProcessedSource>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProcessedSource {
+    pub asset: Uuid,
+    pub source_start: Frame,
+    pub bypass: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -117,6 +126,14 @@ impl Clip {
     pub fn frames(&self, asset: &Asset) -> Frame {
         self.length
             .unwrap_or_else(|| asset.frames.saturating_sub(self.source_start))
+    }
+
+    pub fn playback_source(&self) -> (Uuid, Frame) {
+        self.processed
+            .filter(|p| !p.bypass)
+            .map_or((self.asset, self.source_start), |p| {
+                (p.asset, p.source_start)
+            })
     }
 
     pub fn audible(&self) -> bool {
@@ -247,6 +264,18 @@ impl Session {
                     clip.fade_in <= frames && clip.fade_out <= frames,
                     "Clip fade exceeds its length"
                 );
+                if let Some(p) = clip.processed {
+                    let render = self
+                        .assets
+                        .get(&p.asset)
+                        .context("Missing processed audio")?;
+                    ensure!(
+                        p.asset != clip.asset
+                            && frames <= render.frames
+                            && p.source_start <= render.frames - frames,
+                        "Processed audio range is invalid"
+                    );
+                }
                 if let Some(take) = clip.take {
                     *takes.entry(take.group).or_insert(0) += usize::from(take.active);
                 }
@@ -261,7 +290,7 @@ impl Session {
     }
 
     pub fn upgrade(&mut self) -> Result<()> {
-        if matches!(self.schema_version, 1 | 2) {
+        if matches!(self.schema_version, 1..=3) {
             self.schema_version = SCHEMA_VERSION;
         }
         self.validate()
@@ -371,6 +400,10 @@ impl Session {
             fade_out: clip.fade_out.min(right),
             take: None,
             asset: clip.asset,
+            processed: clip.processed.map(|mut p| {
+                p.source_start += left;
+                p
+            }),
         };
         clip.length = Some(left);
         clip.fade_in = clip.fade_in.min(left);
@@ -394,6 +427,9 @@ impl Session {
         let offset = at - clip.start;
         let length = if trim_start {
             clip.source_start += offset;
+            if let Some(p) = &mut clip.processed {
+                p.source_start += offset;
+            }
             clip.start = at;
             before - offset
         } else {
@@ -493,6 +529,7 @@ impl Session {
             fade_in: 0,
             fade_out: 0,
             take: None,
+            processed: None,
         };
         let clip_id = clip.id;
         match track {

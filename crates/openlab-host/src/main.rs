@@ -13,6 +13,7 @@ use std::{
     env,
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -77,7 +78,10 @@ fn supervise(path: &Path) -> Result<()> {
 }
 
 fn supervise_worker(mut command: Command, path: &Path) -> Result<()> {
-    let mut child = command.stdin(Stdio::null()).spawn()?;
+    let mut child = command
+        .creation_flags(0x0800_0000)
+        .stdin(Stdio::null())
+        .spawn()?;
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {

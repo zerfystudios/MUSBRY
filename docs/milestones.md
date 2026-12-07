@@ -45,6 +45,8 @@
 - [x] Add an editable stock rack with six tested processors, eight factory settings, reorder, bypass and project recall.
 - [x] Add a polyphonic synth, procedural drum voices, a piano grid and four-pad drum sequencer.
 - [x] Validate isolated stereo WAV processing with real VST3 and CLAP effects and rerun all 30 module scans.
+- [x] Import Windows x64 VST3/CLAP modules from the native browser and print compatible effects to a reversible clip render.
+- [x] Add eight original stock chains and expose the rack from the track header and dock.
 - [ ] Complete the stock catalog and preset library, sampler, factory sounds, instrument modulation and full piano-roll/drum editing.
 - [ ] Add timeline VST3/CLAP insert and instrument hosting, native editors, state, automation, latency compensation, routing, real-time isolation and the G3 validation matrix.
 
@@ -53,7 +55,8 @@
 - [x] Save timestamped sections with chords and lyrics, navigate with the transport, recover and undo edits, and export UTF-8 song sheets.
 - [x] Ship six selectable local palettes and reopen recent local projects.
 - [x] Save and reload bounded, versioned stock rack presets with ordered processor identities, typed physical parameters and bypass.
-- [ ] Complete OpenTune, OpenPitch, harmony, voice processing and cleanup, licensed library and search, migration wizard and authorized mappings, chord diagrams, theme import/export, layouts and shortcut customization.
+- [x] Add offline OpenTune scale correction and OpenPitch note editing, formant compensation, and dry/processed switching to a saved clip.
+- [ ] Complete real-time OpenTune, OpenPitch timing and pitch contour editing, harmony, voice processing and cleanup, licensed library and search, migration wizard and authorized mappings, chord diagrams, theme import/export, layouts and shortcut customization.
 
 ## M5 — Mastering and creative tools
 

@@ -8,6 +8,33 @@ pub fn extract_melody(
     rate: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<Note>> {
+    let mut notes = Vec::new();
+    let mut run: Option<(u8, Frame, f64, u32)> = None;
+    scan_pitch(&clip, rate, cancelled, |edge, note| {
+        let note = note.map(|(midi, rms)| (midi.round() as u8, rms));
+        if run.as_ref().map(|r| r.0) != note.map(|v| v.0)
+            && let Some(previous) = run.take()
+        {
+            finish_run(&mut notes, previous, edge, clip.start, rate);
+        }
+        if let Some((key, rms)) = note {
+            let entry = run.get_or_insert((key, edge, 0., 0));
+            entry.2 += rms;
+            entry.3 += 1;
+        }
+    })?;
+    if let Some(previous) = run {
+        finish_run(&mut notes, previous, clip.frames, clip.start, rate);
+    }
+    Ok(notes)
+}
+
+pub(crate) fn scan_pitch(
+    clip: &RenderClip,
+    rate: u32,
+    cancelled: impl Fn() -> bool,
+    mut visit: impl FnMut(Frame, Option<(f32, f64)>),
+) -> Result<()> {
     let mut audio = WavInput::open(&clip.path)?;
     let info = audio.info();
     ensure!(
@@ -32,8 +59,6 @@ pub fn extract_melody(
     let mut filter = [[0_f32; 2]; 2];
     let alpha = (1.0 - (-std::f64::consts::TAU * 1800.0 / f64::from(rate)).exp()) as f32;
     let mut index = 0u64;
-    let mut notes = Vec::new();
-    let mut run: Option<(u8, Frame, f64, u32)> = None;
     let mut frame = [[0.0; 2]; 2048];
     let mut position = 0;
     let tick = hop as u64 * u64::from(stride);
@@ -43,18 +68,8 @@ pub fn extract_melody(
         if samples.len() != window {
             return;
         }
-        let note = detect(&samples, hz, &mut curve);
         let edge = center.saturating_sub(tick / 2).min(clip.frames);
-        if run.as_ref().map(|r| r.0) != note.map(|v| v.0)
-            && let Some(previous) = run.take()
-        {
-            finish_run(&mut notes, previous, edge, clip.start, rate);
-        }
-        if let Some((key, rms)) = note {
-            let entry = run.get_or_insert((key, edge, 0., 0));
-            entry.2 += rms;
-            entry.3 += 1;
-        }
+        visit(edge, detect(&samples, hz, &mut curve));
         center += tick;
         samples.copy_within(hop.., 0);
         samples.truncate(window - hop);
@@ -79,10 +94,7 @@ pub fn extract_melody(
     for _ in 0..window / 2 {
         accept([0., 0.]);
     }
-    if let Some(previous) = run {
-        finish_run(&mut notes, previous, clip.frames, clip.start, rate);
-    }
-    Ok(notes)
+    Ok(())
 }
 
 fn finish_run(
@@ -107,7 +119,7 @@ fn finish_run(
 }
 
 /// First sufficiently periodic minimum of the cumulative mean normalized difference.
-fn detect(samples: &[[f32; 2]], rate: f64, curve: &mut [f64]) -> Option<(u8, f64)> {
+fn detect(samples: &[[f32; 2]], rate: f64, curve: &mut [f64]) -> Option<(f32, f64)> {
     let mut sum = [0.0_f64; 2];
     let mut squares = [0.0_f64; 2];
     for frame in samples {
@@ -156,7 +168,7 @@ fn detect(samples: &[[f32; 2]], rate: f64, curve: &mut [f64]) -> Option<(u8, f64
             if !(70.0..=1050.).contains(&hz) {
                 return None;
             }
-            return Some(((69. + 12. * (hz / 440.).log2()).round() as u8, rms[ch]));
+            return Some(((69. + 12. * (hz / 440.).log2()) as f32, rms[ch]));
         }
         lag += 1;
     }

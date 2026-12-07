@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 tempfile.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 eframe = { version = "=0.33.3", default-features = false, features = ["accesskit", "default_fonts"] }
 wgpu = { version = "=27.0.1", default-features = false, features = ["dx12", "wgsl"], optional = true }

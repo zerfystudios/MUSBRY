@@ -42,6 +42,16 @@ pub struct Studio {
     applied_theme: Option<Theme>,
     meter: [f32; 2],
     recent: Vec<PathBuf>,
+    dock: Option<Dock>,
+    vocal: crate::vocal::Vocal,
+    plugins: crate::plugins::Catalog,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Dock {
+    Effects,
+    Pitch,
+    Plugins,
 }
 
 struct Take {
@@ -57,6 +67,17 @@ enum Measurement {
 }
 
 enum Job {
+    PitchScan(
+        JoinHandle<Result<Vec<openlab_engine::PitchRegion>>>,
+        crate::vocal::ClipKey,
+    ),
+    Processed(
+        JoinHandle<Result<()>>,
+        Uuid,
+        openlab_project::AssetTarget,
+        String,
+    ),
+    PluginScan(JoinHandle<Result<String>>, PathBuf),
     Melody(JoinHandle<Result<Vec<openlab_core::Note>>>, Arc<AtomicBool>),
     Audition(Operation),
     Analysis(JoinHandle<Result<MixMetrics>>, Measurement, Arc<AtomicBool>),
@@ -76,6 +97,9 @@ impl Job {
             Self::Import(job, _) => job.is_finished(),
             Self::Export(job, _) | Self::Freeze(job, _, _) => job.is_finished(),
             Self::Analysis(job, _, _) => job.is_finished(),
+            Self::PitchScan(job, _) => job.is_finished(),
+            Self::Processed(job, ..) => job.is_finished(),
+            Self::PluginScan(job, _) => job.is_finished(),
             Self::Melody(job, _) => job.is_finished(),
             Self::MidiImport(job) => job.is_finished(),
             Self::MidiExport(job) => job.is_finished(),
@@ -84,6 +108,8 @@ impl Job {
 }
 
 enum Action {
+    Vocal(crate::vocal::Command),
+    Plugin(crate::plugins::Request),
     Melody,
     CancelMelody,
     New,
@@ -131,6 +157,9 @@ impl Studio {
             applied_theme: None,
             meter: [0.; 2],
             recent: crate::preferences::recent(),
+            dock: None,
+            vocal: crate::vocal::Vocal::default(),
+            plugins: crate::plugins::Catalog::load(),
         };
         if let Some(path) = initial
             && let Err(error) = studio.open(&path)
@@ -146,6 +175,8 @@ impl Studio {
         crate::preferences::remember(&mut self.recent, &project.root().join("Project.openlab"));
         self.project = Some(project);
         self.page = Page::Arrange;
+        self.dock = None;
+        self.vocal = crate::vocal::Vocal::default();
         self.master = Master::default();
         self.waves = Waveforms::default();
         self.selected_section = None;
@@ -203,6 +234,129 @@ impl Studio {
             return Ok(());
         }
         match action {
+            Action::Vocal(which) => {
+                use crate::vocal::Command;
+                let id = self.selected_clip.context("Select an audio clip")?;
+                let project = self.project.as_mut().context("Project is closed")?;
+                if matches!(which, Command::Bypass) {
+                    project.edit(|song| {
+                        let clip = song
+                            .tracks
+                            .iter_mut()
+                            .filter(|t| t.frozen.is_none())
+                            .flat_map(|t| &mut t.clips)
+                            .find(|c| c.id == id)
+                            .context("Select a clip on an unfrozen track")?;
+                        let render = clip.processed.as_mut().context("This clip has no render")?;
+                        render.bypass = !render.bypass;
+                        Ok(())
+                    })?;
+                } else {
+                    let source = project.source_clip(id)?;
+                    let key = crate::vocal::ClipKey(id, source.source_start, source.frames);
+                    let rate = project.session().sample_rate;
+                    let worker = thread::Builder::new().name("openlab-pitch".into());
+                    match which {
+                        Command::Analyze => {
+                            self.job = Some(Job::PitchScan(
+                                worker.spawn(move || {
+                                    openlab_engine::analyze_pitch(&source, rate, || false)
+                                })?,
+                                key,
+                            ));
+                            self.set_status("Analyzing clip pitch");
+                        }
+                        Command::Render(edits, settings, name) => {
+                            ensure!(
+                                self.vocal.clip == Some(key),
+                                "Analyze the current clip first"
+                            );
+                            ensure!(
+                                edits.iter().any(|e| e.shift.abs() >= 0.01),
+                                "Choose a pitch change before rendering"
+                            );
+                            let target = project.next_asset()?;
+                            let output = target.path.clone();
+                            self.job = Some(Job::Processed(
+                                worker.spawn(move || {
+                                    openlab_engine::render_pitch(
+                                        &source,
+                                        rate,
+                                        &edits,
+                                        settings,
+                                        &output,
+                                        || false,
+                                    )
+                                })?,
+                                id,
+                                target,
+                                name.into(),
+                            ));
+                            self.set_status(format!("Rendering {name}"));
+                        }
+                        Command::Bypass => unreachable!(),
+                    }
+                }
+            }
+            Action::Plugin(which) => {
+                use crate::plugins::Request;
+                let worker = thread::Builder::new().name("openlab-plugin".into());
+                match which {
+                    Request::ImportFile | Request::ImportBundle => {
+                        let dialog = FileDialog::new().set_parent(frame);
+                        let path = if matches!(which, Request::ImportFile) {
+                            dialog
+                                .set_title("Import VST3 or CLAP")
+                                .add_filter("Audio plugins", &["vst3", "clap"])
+                                .pick_file()
+                        } else {
+                            dialog.set_title("Select VST3 bundle folder").pick_folder()
+                        };
+                        if let Some(path) = path {
+                            let path = path.canonicalize()?;
+                            crate::plugins::module_format(&path)
+                                .context("Choose a .vst3 or .clap module")?;
+                            let module = path.clone();
+                            self.job = Some(Job::PluginScan(
+                                worker.spawn(move || crate::plugins::probe(&module))?,
+                                path,
+                            ));
+                            self.set_status("Scanning plugin in a separate process");
+                        }
+                    }
+                    Request::Render(path) => {
+                        let project = self.project.as_ref().context("Project is closed")?;
+                        let id = self.selected_clip.context("Select an audio clip")?;
+                        let source = project.audible_clip_source(id)?;
+                        let rate = project.session().sample_rate;
+                        let target = project.next_asset()?;
+                        let output = target.path.clone();
+                        let name = path
+                            .file_stem()
+                            .context("Invalid plugin name")?
+                            .to_string_lossy()
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(120)
+                            .collect();
+                        self.job = Some(Job::Processed(
+                            worker.spawn(move || {
+                                crate::plugins::render(&path, &source, &output, rate)
+                            })?,
+                            id,
+                            target,
+                            name,
+                        ));
+                        self.set_status("Rendering third-party plugin");
+                    }
+                    Request::Remove(index) => {
+                        if index < self.plugins.list.len() {
+                            self.plugins.list.remove(index);
+                            self.plugins.store()?;
+                        }
+                    }
+                }
+            }
             Action::New | Action::Starter => {
                 let starter = matches!(action, Action::Starter);
                 if let Some(mut path) = FileDialog::new()
@@ -667,6 +821,29 @@ impl Studio {
 
     fn complete(&mut self, job: Job) -> Result<()> {
         match job {
+            Job::PitchScan(job, id) => {
+                let notes = job
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Pitch analysis worker stopped"))??;
+                self.set_status(format!("Pitch analysis complete · {} regions", notes.len()));
+                self.vocal.loaded(id, notes);
+            }
+            Job::Processed(job, id, target, name) => {
+                job.join()
+                    .map_err(|_| anyhow::anyhow!("Audio render worker stopped"))??;
+                self.project
+                    .as_mut()
+                    .context("Project closed")?
+                    .attach_processed(id, target.id, name.clone())?;
+                self.set_status(format!("{name} rendered to clip"));
+            }
+            Job::PluginScan(job, path) => {
+                let details = job
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Plugin scanner stopped"))??;
+                self.plugins.add(crate::plugins::Plugin { path, details })?;
+                self.set_status("Plugin imported");
+            }
             Job::Analysis(handle, source, cancel) => {
                 let result = handle
                     .join()
@@ -1170,6 +1347,110 @@ impl eframe::App for Studio {
                     ui.horizontal(|ui| nav(ui, &mut self.page));
                 });
             }
+        }
+        let mut dock_error = None;
+        if self.editors.rack {
+            self.dock = Some(Dock::Effects);
+            self.editors.rack = false;
+        }
+        if let Some(project) = &mut self.project {
+            let target_height: f32 = match self.dock {
+                None => 34.,
+                Some(Dock::Effects) => 210.,
+                Some(Dock::Pitch) => 267.,
+                Some(Dock::Plugins) => 185.,
+            };
+            egui::TopBottomPanel::bottom("clip_workbench")
+                .exact_height(target_height.min(ctx.content_rect().height() * 0.37))
+                .frame(
+                    egui::Frame::new()
+                        .fill(colors.surface)
+                        .inner_margin(egui::Margin::symmetric(12, 6)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (tool, label) in [
+                            (Dock::Effects, "FX rack"),
+                            (Dock::Pitch, "Vocal pitch"),
+                            (Dock::Plugins, "Plugins"),
+                        ] {
+                            if ui
+                                .selectable_label(self.dock == Some(tool), label)
+                                .clicked()
+                            {
+                                self.dock = if self.dock == Some(tool) {
+                                    None
+                                } else {
+                                    Some(tool)
+                                };
+                            }
+                        }
+                        if let Some(track) = project
+                            .session()
+                            .tracks
+                            .iter()
+                            .find(|t| Some(t.id) == self.selected_track)
+                        {
+                            ui.separator();
+                            ui.label(RichText::new(&track.name).color(MUTED));
+                        }
+                    });
+                    let clip = project
+                        .session()
+                        .tracks
+                        .iter()
+                        .filter(|t| t.frozen.is_none())
+                        .flat_map(|t| &t.clips)
+                        .find(|c| Some(c.id) == self.selected_clip)
+                        .map(|c| {
+                            (
+                                crate::vocal::ClipKey(
+                                    c.id,
+                                    c.source_start,
+                                    c.frames(&project.session().assets[&c.asset]),
+                                ),
+                                c.processed.map(|p| p.bypass),
+                            )
+                        });
+                    if let Some(dock) = self.dock {
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .id_salt(("dock_body", dock))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| match dock {
+                                Dock::Effects => {
+                                    if let Some(track) = project.session().tracks.iter().find(|t| {
+                                        Some(t.id) == self.selected_track && t.frozen.is_none()
+                                    }) {
+                                        if let Err(e) = editors::rack(
+                                            ui,
+                                            project,
+                                            track.id,
+                                            busy,
+                                            &mut self.editors,
+                                        ) {
+                                            dock_error = Some(e);
+                                        }
+                                    } else {
+                                        ui.label("Select an unfrozen track to edit its rack.");
+                                    }
+                                }
+                                Dock::Pitch => {
+                                    if let Some(c) = self.vocal.ui(ui, clip, busy) {
+                                        action = Some(Action::Vocal(c));
+                                    }
+                                }
+                                Dock::Plugins => {
+                                    if let Some(c) = self.plugins.ui(ui, clip.is_some(), busy) {
+                                        action = Some(Action::Plugin(c));
+                                    }
+                                }
+                            });
+                    }
+                });
+        }
+        if let Some(error) = dock_error {
+            self.fail(error);
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(colors.canvas).inner_margin(18.0))

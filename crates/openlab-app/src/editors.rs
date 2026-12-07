@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText, Vec2};
 use openlab_core::{
     Frame, GainPoint, MAX_TIMELINE_FRAMES, Note, Track, TrackKind, Uuid, release_frames,
 };
-use openlab_dsp::{Effect, Insert, PRESETS};
+use openlab_dsp::{Effect, FACTORY_CHAINS, Insert, PRESETS};
 use openlab_project::Project;
 
 pub struct Editors {
@@ -46,9 +46,6 @@ pub fn show(
     state: &mut Editors,
 ) -> Result<()> {
     let frozen = track(project, id)?.frozen.is_some();
-    if state.rack && !frozen {
-        rack(ctx, project, id, busy, state)?;
-    }
     if state.automation {
         automation(ctx, project, id, cursor, busy, state)?;
     }
@@ -80,6 +77,7 @@ fn edit(project: &mut Project, id: Uuid, apply: impl FnOnce(&mut Track)) -> Resu
 }
 
 enum RackEdit {
+    Factory(&'static [Effect]),
     Add(Effect),
     Toggle(usize),
     Swap(usize, usize),
@@ -87,25 +85,34 @@ enum RackEdit {
     Apply(usize, Effect),
 }
 
-fn rack(
-    ctx: &egui::Context,
+pub fn rack(
+    ui: &mut egui::Ui,
     project: &mut Project,
     id: Uuid,
     busy: bool,
     state: &mut Editors,
 ) -> Result<()> {
     let track = track(project, id)?;
-    let mut open = state.rack;
     let mut import = false;
     let mut export = false;
     let mut action = None;
-    egui::Window::new("Effects rack")
-        .open(&mut open)
-        .default_width(385.0)
-        .vscroll(true)
-        .show(ctx, |ui| {
-            ui.label(RichText::new(&track.name).strong());
-            ui.add_enabled_ui(!busy, |ui| {
+    ui.push_id(("docked_rack", id), |ui| {
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.menu_button("Factory chains", |ui| {
+                    for &(name, effects) in FACTORY_CHAINS {
+                        if ui
+                            .button(name)
+                            .on_hover_text(
+                                "Replace this track's stock rack. Undo restores the previous rack.",
+                            )
+                            .clicked()
+                        {
+                            action = Some(RackEdit::Factory(effects));
+                            ui.close();
+                        }
+                    }
+                });
                 ui.menu_button("Add stock effect", |ui| {
                     for (name, effect) in PRESETS {
                         if ui.button(name).on_hover_text(effect.name()).clicked() {
@@ -114,76 +121,89 @@ fn rack(
                         }
                     }
                 });
-                ui.horizontal_wrapped(|ui| {
-                    import = ui.button("Load rack preset").clicked();
-                    export = ui
-                        .add_enabled(
-                            !track.inserts.is_empty(),
-                            egui::Button::new("Save rack preset"),
-                        )
-                        .clicked();
-                });
-                if track.inserts.is_empty() {
-                    ui.label(RichText::new("Add an effect to process this track.").color(MUTED));
-                    return;
-                }
-                state.slot = state.slot.min(track.inserts.len() - 1);
-                for (index, insert) in track.inserts.iter().enumerate() {
-                    ui.push_id(index, |ui| {
-                        ui.horizontal(|ui| {
+                import = ui.button("Load rack preset").clicked();
+                export = ui
+                    .add_enabled(
+                        !track.inserts.is_empty(),
+                        egui::Button::new("Save rack preset"),
+                    )
+                    .clicked();
+            });
+            if track.inserts.is_empty() {
+                ui.label(RichText::new("Add an effect to process this track.").color(MUTED));
+                return;
+            }
+            state.slot = state.slot.min(track.inserts.len() - 1);
+            egui::ScrollArea::horizontal()
+                .id_salt("processor_slots")
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (index, insert) in track.inserts.iter().enumerate() {
+                            let label = if insert.enabled {
+                                insert.settings.name().to_owned()
+                            } else {
+                                format!("{} · Bypassed", insert.settings.name())
+                            };
                             if ui
-                                .selectable_label(state.slot == index, insert.settings.name())
+                                .add(
+                                    egui::Button::new(label)
+                                        .selected(state.slot == index)
+                                        .min_size(Vec2::new(110., 27.)),
+                                )
                                 .clicked()
                             {
                                 state.slot = index;
                             }
-                            let label = if insert.enabled { "Bypass" } else { "Enable" };
-                            if ui.small_button(label).clicked() {
-                                action = Some(RackEdit::Toggle(index));
-                            }
-                            if ui
-                                .add_enabled(index > 0, egui::Button::new("↑"))
-                                .on_hover_text("Move earlier")
-                                .clicked()
-                            {
-                                action = Some(RackEdit::Swap(index, index - 1));
-                            }
-                            if ui
-                                .add_enabled(
-                                    index + 1 < track.inserts.len(),
-                                    egui::Button::new("↓"),
-                                )
-                                .on_hover_text("Move later")
-                                .clicked()
-                            {
-                                action = Some(RackEdit::Swap(index, index + 1));
-                            }
-                        });
+                        }
                     });
-                }
-                let original = track.inserts[state.slot].settings;
-                if state.effect.is_none_or(|(track, slot, was, _)| {
-                    (track, slot, was) != (id, state.slot, original)
-                }) {
-                    state.effect = Some((id, state.slot, original, original));
-                }
-                let (_, _, _, settings) = state.effect.as_mut().unwrap();
-                ui.separator();
-                effect_controls(ui, settings);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(*settings != original, egui::Button::new("Apply settings"))
-                        .clicked()
-                    {
-                        action = Some(RackEdit::Apply(state.slot, *settings));
-                    }
-                    if ui.button("Remove effect").clicked() {
-                        action = Some(RackEdit::Remove(state.slot));
-                    }
                 });
+            let index = state.slot;
+            let insert = &track.inserts[index];
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button(if insert.enabled { "Bypass" } else { "Enable" })
+                    .clicked()
+                {
+                    action = Some(RackEdit::Toggle(index));
+                }
+                if ui
+                    .add_enabled(index > 0, egui::Button::new("Move earlier"))
+                    .clicked()
+                {
+                    action = Some(RackEdit::Swap(index, index - 1));
+                }
+                if ui
+                    .add_enabled(
+                        index + 1 < track.inserts.len(),
+                        egui::Button::new("Move later"),
+                    )
+                    .clicked()
+                {
+                    action = Some(RackEdit::Swap(index, index + 1));
+                }
+            });
+            let original = track.inserts[state.slot].settings;
+            if state.effect.is_none_or(|(track, slot, was, _)| {
+                (track, slot, was) != (id, state.slot, original)
+            }) {
+                state.effect = Some((id, state.slot, original, original));
+            }
+            let (_, _, _, settings) = state.effect.as_mut().unwrap();
+            ui.separator();
+            effect_controls(ui, settings);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(*settings != original, egui::Button::new("Apply settings"))
+                    .clicked()
+                {
+                    action = Some(RackEdit::Apply(state.slot, *settings));
+                }
+                if ui.button("Remove effect").clicked() {
+                    action = Some(RackEdit::Remove(state.slot));
+                }
             });
         });
-    state.rack = open;
+    });
     if export
         && let Some(path) = rfd::FileDialog::new()
             .set_title("Save rack preset")
@@ -206,10 +226,21 @@ fn rack(
         return Ok(());
     }
     if let Some(action) = action {
-        if let RackEdit::Add(_) = action {
-            state.slot = track.inserts.len();
+        match action {
+            RackEdit::Add(_) => state.slot = track.inserts.len(),
+            RackEdit::Factory(_) => state.slot = 0,
+            _ => {}
         }
         edit(project, id, |track| match action {
+            RackEdit::Factory(effects) => {
+                track.inserts = effects
+                    .iter()
+                    .map(|&settings| Insert {
+                        enabled: true,
+                        settings,
+                    })
+                    .collect()
+            }
             RackEdit::Add(settings) => track.inserts.push(Insert {
                 enabled: true,
                 settings,

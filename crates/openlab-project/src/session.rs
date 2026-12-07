@@ -397,7 +397,7 @@ impl Project {
             (Vec::new(), Vec::new())
         } else {
             for clip in track.clips.iter().filter(|clip| clip.audible()) {
-                clips.push(self.render_clip(clip)?);
+                clips.push(self.render_clip(clip, false)?);
             }
             (track.notes.clone(), track.inserts.clone())
         };
@@ -415,6 +415,14 @@ impl Project {
     }
 
     pub fn source_clip(&self, id: Uuid) -> Result<RenderClip> {
+        self.clip_source(id, true)
+    }
+
+    pub fn audible_clip_source(&self, id: Uuid) -> Result<RenderClip> {
+        self.clip_source(id, false)
+    }
+
+    fn clip_source(&self, id: Uuid, dry: bool) -> Result<RenderClip> {
         let clip = self
             .session
             .tracks
@@ -422,20 +430,56 @@ impl Project {
             .flat_map(|t| &t.clips)
             .find(|c| c.id == id)
             .context("Select an audio clip")?;
-        self.render_clip(clip)
+        self.render_clip(clip, dry)
     }
 
-    fn render_clip(&self, clip: &openlab_core::Clip) -> Result<RenderClip> {
-        let asset = &self.session.assets[&clip.asset];
+    fn render_clip(&self, clip: &openlab_core::Clip, dry: bool) -> Result<RenderClip> {
+        let (id, offset) = if dry {
+            (clip.asset, clip.source_start)
+        } else {
+            clip.playback_source()
+        };
+        let asset = &self.session.assets[&id];
         Ok(RenderClip {
-            path: self.media_file(clip.asset, asset)?,
+            path: self.media_file(id, asset)?,
             start: clip.start,
-            frames: clip.frames(asset),
-            source_start: clip.source_start,
+            frames: clip.frames(&self.session.assets[&clip.asset]),
+            source_start: offset,
             source_frames: asset.frames,
             fade_in: clip.fade_in,
             fade_out: clip.fade_out,
             channels: asset.channels,
+        })
+    }
+
+    pub fn attach_processed(&mut self, clip: Uuid, asset: Uuid, name: String) -> Result<()> {
+        let info = self.asset_target(asset)?.inspect()?;
+        ensure!(
+            self.source_clip(clip)?.frames == info.frames,
+            "Processed audio changed the clip length"
+        );
+        self.edit(|song| {
+            let track = song
+                .tracks
+                .iter_mut()
+                .find(|t| t.clips.iter().any(|c| c.id == clip))
+                .context("Clip was removed")?;
+            ensure!(track.frozen.is_none(), "Unfreeze the track first");
+            let clip = track.clips.iter_mut().find(|c| c.id == clip).unwrap();
+            clip.processed = Some(openlab_core::ProcessedSource {
+                asset,
+                source_start: 0,
+                bypass: false,
+            });
+            song.assets.insert(
+                asset,
+                Asset {
+                    name,
+                    frames: info.frames,
+                    channels: info.channels,
+                },
+            );
+            Ok(())
         })
     }
 

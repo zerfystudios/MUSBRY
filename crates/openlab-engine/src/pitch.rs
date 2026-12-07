@@ -1,0 +1,218 @@
+use anyhow::{Context, Result, ensure};
+use audio_stretch::Stretch;
+use openlab_core::Frame;
+use openlab_project::{RecordingWav, RenderClip, WavInput};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug)]
+pub struct PitchRegion {
+    pub start: Frame,
+    pub end: Frame,
+    pub midi: f32,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scale {
+    Chromatic,
+    Major,
+    Minor,
+}
+impl Scale {
+    pub fn target(self, key: u8, pitch: f32) -> f32 {
+        let degrees: &[i32] = match self {
+            Self::Chromatic => return pitch.round(),
+            Self::Major => &[0, 2, 4, 5, 7, 9, 11],
+            Self::Minor => &[0, 2, 3, 5, 7, 8, 10],
+        };
+        let center = pitch.round() as i32;
+        ((center - 3)..=(center + 3))
+            .filter(|n| degrees.contains(&(n - i32::from(key)).rem_euclid(12)))
+            .min_by(|a, b| {
+                (*a as f32 - pitch)
+                    .abs()
+                    .total_cmp(&(*b as f32 - pitch).abs())
+            })
+            .unwrap() as f32
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct PitchEdit {
+    pub region: PitchRegion,
+    pub shift: f32,
+}
+#[derive(Clone, Copy)]
+pub struct PitchSettings {
+    pub transition_ms: f32,
+    pub preserve_formants: bool,
+}
+pub const MAX_SECONDS: Frame = 120;
+
+pub fn analyze_pitch(
+    clip: &RenderClip,
+    rate: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<PitchRegion>> {
+    ensure!(
+        clip.frames <= Frame::from(rate) * MAX_SECONDS,
+        "Pitch tools accept clips up to two minutes"
+    );
+    let mut out = Vec::new();
+    let mut run: Option<(i32, Frame, f32, u32)> = None;
+    let mut finish = |(_, start, sum, n), end: Frame| {
+        if end - start >= Frame::from(rate) * 55 / 1000 && n >= 4 {
+            out.push(PitchRegion {
+                start,
+                end,
+                midi: sum / n as f32,
+            });
+        }
+    };
+    crate::melody::scan_pitch(clip, rate, cancelled, |edge, note| {
+        let key = note.map(|(midi, _)| midi.round() as i32);
+        if run.is_some_and(|r| Some(r.0) != key)
+            && let Some(r) = run.take()
+        {
+            finish(r, edge);
+        }
+        if let Some((midi, _)) = note {
+            let r = run.get_or_insert((key.unwrap(), edge, 0., 0));
+            r.2 += midi;
+            r.3 += 1;
+        }
+    })?;
+    if let Some(r) = run {
+        finish(r, clip.frames);
+    }
+    Ok(out)
+}
+
+pub fn render_pitch(
+    clip: &RenderClip,
+    rate: u32,
+    edits: &[PitchEdit],
+    settings: PitchSettings,
+    path: &Path,
+    cancelled: impl Fn() -> bool,
+) -> Result<()> {
+    ensure!(
+        clip.frames <= Frame::from(rate) * MAX_SECONDS,
+        "Pitch tools accept clips up to two minutes"
+    );
+    ensure!(
+        (2.0..=80.0).contains(&settings.transition_ms),
+        "Invalid pitch transition"
+    );
+    let mut cursor = 0;
+    for e in edits {
+        ensure!(
+            cursor <= e.region.start
+                && e.region.start < e.region.end
+                && e.region.end <= clip.frames
+                && (-12.0..=12.0).contains(&e.shift),
+            "Invalid or overlapping pitch edits"
+        );
+        cursor = e.region.end;
+    }
+    let mut input = WavInput::open(&clip.path)?;
+    let info = input.info();
+    ensure!(
+        info.sample_rate == rate
+            && info.frames == clip.source_frames
+            && clip.source_start <= info.frames
+            && clip.frames <= info.frames - clip.source_start,
+        "Pitch source changed"
+    );
+    let channels = usize::from(info.channels);
+    let mut stage =
+        tempfile::NamedTempFile::new_in(path.parent().context("Pitch output needs a directory")?)?;
+    let mut output = RecordingWav::from_file(stage.reopen()?, rate, info.channels)?;
+    let mut shifter = Stretch::with_seed(217);
+    shifter.preset_default(channels, rate as f32, false);
+    let padding = (shifter.input_latency() + shifter.output_latency()) as Frame;
+    let blend = (settings.transition_ms * rate as f32 / 1000.) as usize;
+    let mut position = 0;
+    let mut block = [[0.; 2]; 2048];
+    for e in edits.iter().filter(|e| e.shift.abs() >= 0.01) {
+        ensure!(!cancelled(), "Pitch render cancelled");
+        copy_range(
+            &mut input,
+            &mut output,
+            clip.source_start + position,
+            e.region.start - position,
+            &mut block,
+            &cancelled,
+        )?;
+        let start = e.region.start.saturating_sub(padding);
+        let end = (e.region.end + padding).min(clip.frames);
+        let source_length = (end - start) as usize;
+        let length = source_length.max(shifter.output_seek_length(1.0) + 1);
+        let mut planar = vec![vec![0.; length]; channels];
+        let mut shifted = planar.clone();
+        for index in (0..source_length).step_by(block.len()) {
+            ensure!(!cancelled(), "Pitch render cancelled");
+            let count = block.len().min(source_length - index);
+            input.read_at(
+                clip.source_start + start + index as Frame,
+                &mut block[..count],
+            )?;
+            for (ch, track) in planar.iter_mut().enumerate() {
+                for (out, frame) in track[index..index + count].iter_mut().zip(&block[..count]) {
+                    *out = crate::finite_sample(frame[ch]);
+                }
+            }
+        }
+        shifter.reset();
+        shifter.set_transpose_semitones(e.shift, 0.);
+        shifter.set_formant_semitones(0., settings.preserve_formants);
+        ensure!(
+            shifter.exact(&planar, length, &mut shifted, length),
+            "Pitch shifter could not process this region"
+        );
+        let offset = (e.region.start - start) as usize;
+        let region = (e.region.end - e.region.start) as usize;
+        for n in 0..region {
+            let wet = (n.min(region - 1 - n) as f32 / blend.max(1) as f32).min(1.);
+            let mut frame = [0.; 2];
+            for ch in 0..channels {
+                let raw = planar[ch][offset + n];
+                frame[ch] = raw + (crate::finite_sample(shifted[ch][offset + n]) - raw) * wet;
+            }
+            output.write(frame)?;
+        }
+        position = e.region.end;
+    }
+    copy_range(
+        &mut input,
+        &mut output,
+        clip.source_start + position,
+        clip.frames - position,
+        &mut block,
+        &cancelled,
+    )?;
+    output.finish()?;
+    stage.as_file_mut().sync_all()?;
+    stage
+        .persist_noclobber(path)
+        .context("Save new rendered pitch asset")?;
+    Ok(())
+}
+
+fn copy_range(
+    input: &mut WavInput,
+    output: &mut RecordingWav,
+    mut at: Frame,
+    mut left: Frame,
+    buffer: &mut [[f32; 2]],
+    cancelled: &impl Fn() -> bool,
+) -> Result<()> {
+    while left > 0 {
+        ensure!(!cancelled(), "Pitch render cancelled");
+        let count = left.min(buffer.len() as Frame) as usize;
+        input.read_at(at, &mut buffer[..count])?;
+        for &frame in &buffer[..count] {
+            output.write(frame.map(crate::finite_sample))?;
+        }
+        at += count as Frame;
+        left -= count as Frame;
+    }
+    Ok(())
+}

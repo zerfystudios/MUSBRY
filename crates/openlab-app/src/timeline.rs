@@ -75,13 +75,13 @@ pub fn arrangement(
         return Ok(());
     }
 
-    let height = (ui.available_height() - 135.0).max(125.0);
+    let height = (ui.available_height() - 140.0).max(55.0);
     ui.push_id(session.id, |ui| {
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .max_height(height)
             .show(ui, |ui| {
-                edit = draw_grid(ui, project, &mut state);
+                edit = draw_grid(ui, project, &mut state, editors);
             });
     });
     ui.add_space(6.0);
@@ -227,6 +227,16 @@ pub fn arrangement(
             {
                 let asset = &session.assets[&clip.asset];
                 let length = clip.frames(asset);
+                if let Some(p) = clip.processed {
+                    ui.label(
+                        RichText::new(if p.bypass {
+                            "Original source".to_owned()
+                        } else {
+                            format!("Processed · {}", session.assets[&p.asset].name)
+                        })
+                        .color(BLUE),
+                    );
+                }
                 let inside = *state.cursor > clip.start && *state.cursor < clip.start + length;
                 let editable = !state.busy && track.frozen.is_none();
                 ui.horizontal_wrapped(|ui| {
@@ -338,7 +348,12 @@ pub fn arrangement(
     Ok(())
 }
 
-fn draw_grid(ui: &mut egui::Ui, project: &Project, state: &mut View<'_>) -> Option<Edit> {
+fn draw_grid(
+    ui: &mut egui::Ui,
+    project: &Project,
+    state: &mut View<'_>,
+    editors: &mut Editors,
+) -> Option<Edit> {
     let session = project.session();
     let rate = f64::from(session.sample_rate);
     let points_per_frame = f64::from(state.zoom) / rate;
@@ -390,6 +405,18 @@ fn draw_grid(ui: &mut egui::Ui, project: &Project, state: &mut View<'_>) -> Opti
         FontId::monospace(11.),
         MUTED,
     );
+    if state.zoom >= 64.0 {
+        let step = Frame::from(session.sample_rate) / 2;
+        for ix in frame_of(visible.left()) / step..=frame_of(visible.right()) / step {
+            if ix % 2 == 1 {
+                painter.vline(
+                    x_of(ix * step),
+                    area.y_range(),
+                    Stroke::new(1.0_f32, colors.raised.gamma_multiply(0.76)),
+                );
+            }
+        }
+    }
     let tick_step: u64 = if state.zoom < 30.0 { 5 } else { 1 };
     let tick_first =
         frame_of(visible.left()) / u64::from(session.sample_rate) / tick_step * tick_step;
@@ -455,7 +482,7 @@ fn draw_grid(ui: &mut egui::Ui, project: &Project, state: &mut View<'_>) -> Opti
             *state.selected_clip = None;
         }
         let mute = Rect::from_min_size(
-            egui::pos2(header.right() - 56.0, y + 15.0),
+            egui::pos2(header.right() - 56.0, y + 5.0),
             egui::vec2(50.0, 24.0),
         );
         if ui
@@ -467,6 +494,26 @@ fn draw_grid(ui: &mut egui::Ui, project: &Project, state: &mut View<'_>) -> Opti
             && !state.busy
         {
             edit = Some(Edit::Mute(track.id));
+        }
+        let fx = Rect::from_min_size(
+            egui::pos2(header.right() - 51., y + 34.),
+            egui::vec2(41., 19.),
+        );
+        if ui
+            .put(
+                fx,
+                egui::Button::new("FX")
+                    .small()
+                    .selected(editors.rack && Some(track.id) == *state.selected_track),
+            )
+            .on_hover_text(format!("Effects for {}", track.name))
+            .clicked()
+            && !state.busy
+            && track.frozen.is_none()
+        {
+            *state.selected_track = Some(track.id);
+            *state.selected_clip = None;
+            editors.rack = true;
         }
         for clip in &track.clips {
             let asset = &session.assets[&clip.asset];
@@ -538,7 +585,10 @@ fn draw_grid(ui: &mut egui::Ui, project: &Project, state: &mut View<'_>) -> Opti
             );
             let view = rect.shrink(1.0).intersect(visible);
             if view.is_positive() {
-                match state.waveforms.get(clip.asset, project, ui.ctx()) {
+                match state
+                    .waveforms
+                    .get(clip.playback_source().0, project, ui.ctx())
+                {
                     Some(Ok(peaks)) => {
                         let wave = painter.with_clip_rect(view);
                         let mid = rect.center().y + 6.0;
@@ -546,7 +596,7 @@ fn draw_grid(ui: &mut egui::Ui, project: &Project, state: &mut View<'_>) -> Opti
                         for x in (view.left().ceil() as i32..view.right().ceil() as i32).step_by(2)
                         {
                             let sample = |px: f32| {
-                                clip.source_start
+                                clip.playback_source().1
                                     + (((px - rect.left()).max(0.0) as f64 / points_per_frame)
                                         as u64)
                                         .min(length)
@@ -554,7 +604,7 @@ fn draw_grid(ui: &mut egui::Ui, project: &Project, state: &mut View<'_>) -> Opti
                             let from = sample(x as f32);
                             let until = sample(x as f32 + 2.0)
                                 .max(from + 1)
-                                .min(clip.source_start + length);
+                                .min(clip.playback_source().1 + length);
                             let [lo, hi] = peaks.range(from, until);
                             wave.vline(
                                 x as f32,

@@ -25,6 +25,12 @@ Choose **Create Night Drive session** on the home screen to save a playable, fou
 - **Mastering** measures the complete project and a local reference WAV. Audition both at matched loudness, or export a stereo WAV with a single gain adjustment based on the measured loudness and peak ceiling. The reference stays separate from your mix.
 - The **Theme** menu has six built-in palettes. Your choice and up to five recent project paths are kept locally. **Clear list** removes the home screen history.
 
+## Vocal production and plugin import
+
+- Select an audio clip and open **Vocal pitch → Analyze pitch**. In **OpenTune**, choose a key and scale, set correction strength, then apply. In **OpenPitch**, drag a note vertically or set its semitone offset and render. **Hear original** and **Hear processed** switch the clip source without changing its placement, fades or track effects.
+- Open **FX** on a track header or choose **FX rack** in the bottom dock. **Factory chains** includes eight original combinations for vocals, drums, bass, keys, guitar and mix bus. Loading a chain replaces the current stock rack as a single undoable edit.
+- Open **Plugins** to import a local Windows x64 VST3 file, VST3 bundle or CLAP file. OpenLab probes the module in a separate process. **Render plugin to clip** processes up to 30 seconds of the currently audible clip with the plugin's default settings. The new render belongs to the project. This workflow supports compatible stereo effects. Live hosting, third-party editors and VST2 remain open.
+
 ## First project
 
 1. Click **New project** and choose a name and location. OpenLab creates a folder with a `.openlab` extension. To reopen it, choose `Project.openlab` inside that folder.

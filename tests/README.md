@@ -13,3 +13,7 @@ Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-cr
 The optional large-file test runs with `cargo test --locked -p openlab-engine --test long_asset -- --ignored`. Allow at least 700 MB in the test temp directory.
 
 Run `scripts/package-preview.ps1` after the locked Windows release build. The script requires Cargo for the local dependency and notice inventory and creates a new ZIP under target. Extract it locally and compare the three EXE files against the included SHA256SUMS.txt. Public release gates remain on the project checklist.
+
+## Vocal workbench
+
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-vocal.ps1 -Screenshots` for the native tuning and stock rack flow. Pass local module file paths through the script's `-Plugins` array in a PowerShell session to exercise plugin import and rendering. The automated checks use generated test audio. Use separate artifact directories for each run. See [Vocal workbench validation](../docs/vocal-workbench-validation.md).

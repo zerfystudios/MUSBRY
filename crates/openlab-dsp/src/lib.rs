@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod presets;
+pub use presets::FACTORY_CHAINS;
+
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;

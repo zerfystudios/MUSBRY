@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+audio-stretch = "=0.1.0"
 cpal.workspace = true
 ebur128 = "=0.1.10"
 openlab-core.workspace = true

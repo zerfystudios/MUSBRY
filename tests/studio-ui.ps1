@@ -48,14 +48,20 @@ function Choose-File {
     param([string]$Window, [string]$Path)
     $edit = Wait-Node -Window $Window -EditIds @('1001', '1148')
     $pattern = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    $edit.SetFocus()
-    if ([System.Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $script:app.Id) {
-        throw 'The expected OpenLab file dialog did not receive keyboard focus'
-    }
-    [System.Windows.Forms.SendKeys]::SendWait('^a')
     $inputKeys = [regex]::Replace($Path, '[+^%~(){}\[\]]', { param($match) '{' + $match.Value + '}' })
-    [System.Windows.Forms.SendKeys]::SendWait($inputKeys)
-    if ($pattern.Current.Value -ne $Path) { throw 'The file dialog did not retain the requested path' }
+    for ($attempt=0; $attempt -lt 3; $attempt++) {
+        $edit.SetFocus()
+        Start-Sleep -Milliseconds 100
+        if ([System.Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $script:app.Id) { continue }
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait($inputKeys)
+        if ($pattern.Current.Value -eq $Path) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($pattern.Current.Value -ne $Path) { throw "The '$Window' file dialog did not retain the requested path" }
+    if ([System.Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $script:app.Id) {
+        throw "The '$Window' dialog lost keyboard focus before submission"
+    }
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 }
 
