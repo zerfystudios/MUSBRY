@@ -114,6 +114,7 @@ fn finish_run(
             velocity: (100. + 30. * rms.max(1e-6).log10())
                 .round()
                 .clamp(16., 120.) as u8,
+            drum_pitch: None,
         });
     }
 }

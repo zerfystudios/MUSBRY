@@ -490,6 +490,14 @@ impl Project {
     }
 
     pub fn drum_preview(&self, id: Uuid, key: u8) -> Result<Timeline> {
+        self.drum_note_preview(id, key, None)
+    }
+
+    pub fn drum_note_preview(&self, id: Uuid, key: u8, pitch: Option<u8>) -> Result<Timeline> {
+        ensure!(
+            pitch.is_none_or(|pitch| pitch < 128),
+            "Invalid audition pitch"
+        );
         let track = self
             .session
             .tracks
@@ -508,7 +516,16 @@ impl Project {
             DrumSource::Stock(voice) => stock_drum_frames(voice, rate),
             DrumSource::Sample(asset) => self.session.assets[&asset].frames,
         };
-        let end = channel.duration(frames);
+        let (first, last) = channel.span(frames);
+        let natural = ((last - first) as f64
+            / (channel.speed() * openlab_core::drum_pitch_ratio(pitch)))
+        .ceil() as Frame;
+        let length = if pitch.is_some() {
+            natural.min(Frame::from(rate) / 2)
+        } else {
+            natural
+        };
+        let end = natural.min(length + openlab_core::drum_release_frames(rate));
         let drums = Some(vec![self.render_drum(&channel)?]);
         Ok(Timeline {
             sample_rate: rate,
@@ -519,9 +536,10 @@ impl Project {
                 clips: Vec::new(),
                 notes: vec![Note {
                     start: 0,
-                    frames: 1,
+                    frames: length,
                     key,
                     velocity: 100,
+                    drum_pitch: pitch,
                 }],
                 drums,
                 inserts: Vec::new(),

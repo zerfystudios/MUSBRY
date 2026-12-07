@@ -14,8 +14,16 @@ pub struct Inspector {
 }
 
 pub enum Command {
-    Import { track: Uuid, replace: Option<u8> },
-    Preview { track: Uuid, key: u8 },
+    Import {
+        track: Uuid,
+        replace: Option<u8>,
+    },
+    Preview {
+        track: Uuid,
+        key: u8,
+        pitch: Option<u8>,
+    },
+    Seek(Frame),
 }
 
 enum Edit {
@@ -23,7 +31,7 @@ enum Edit {
     Set(DrumChannel),
     RemoveChannel(u8),
     AddStep(Note),
-    RemoveStep(usize),
+    ClearStep { key: u8, start: Frame, step: Frame },
     Velocity(usize, u8),
 }
 
@@ -52,7 +60,7 @@ pub fn show(
     let rack = egui::Window::new("Drum sequencer")
         .id(egui::Id::new("openlab_drum_rack"))
         .open(&mut open)
-        .default_width(625.)
+        .default_width(654.)
         .default_height(270.)
         .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -108,9 +116,13 @@ pub fn show(
     state.midi = open;
     if !open {
         state.drum.selected = None;
+        if state.drum_roll.is_open_for(track_id) {
+            state.drum_roll.close();
+        }
     }
     if let Some((owner, key)) = state.drum.selected
         && owner == track_id
+        && !state.drum_roll.is_open_for(track_id)
         && let Some(channel) = channels.iter().find(|channel| channel.key == key)
     {
         let mut inspector_open = true;
@@ -133,6 +145,9 @@ pub fn show(
         sampler.show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(&draft.name);
+                if ui.button("Open piano roll").clicked() {
+                    state.drum_roll.open(track_id, key, state.bar);
+                }
                 if ui.button("Close sampler").clicked() {
                     close_inspector = true;
                 }
@@ -143,6 +158,7 @@ pub fn show(
                     command = Some(Command::Preview {
                         track: track_id,
                         key,
+                        pitch: None,
                     });
                 }
             });
@@ -263,8 +279,10 @@ pub fn show(
                     track.notes.push(note);
                     Ok(None)
                 }
-                Edit::RemoveStep(i) => {
-                    track.notes.remove(i);
+                Edit::ClearStep { key, start, step } => {
+                    track.notes.retain(|note| {
+                        note.key != key || !(start..start + step).contains(&note.start)
+                    });
                     Ok(None)
                 }
                 Edit::Velocity(i, velocity) => {
@@ -276,6 +294,17 @@ pub fn show(
         if let Some(key) = selected {
             state.drum.selected = Some((track_id, key));
         }
+    }
+    if state.drum_roll.is_open_for(track_id) {
+        let roll_command = crate::drum_roll::show(
+            ctx,
+            project,
+            track_id,
+            &view,
+            state.bpm,
+            &mut state.drum_roll,
+        )?;
+        return Ok(roll_command.or(command));
     }
     Ok(command)
 }
@@ -298,7 +327,8 @@ fn step_grid(
                 .get_or_insert(index);
         }
     }
-    let channel_size = [145., 26.];
+    let channel_size = [130., 26.];
+    let roll_size = [43., 26.];
     let step_size = [24., 26.];
     let beat = playhead
         .filter(|&frame| (begin..begin + step * 16).contains(&frame))
@@ -306,6 +336,7 @@ fn step_grid(
     ui.spacing_mut().item_spacing = Vec2::new(4., 4.);
     ui.horizontal(|ui| {
         ui.add_sized(channel_size, egui::Label::new("Sound"));
+        ui.add_sized(roll_size, egui::Label::new("Roll"));
         for column in 0..16 {
             let text = RichText::new(format!("{:02}", column + 1))
                 .monospace()
@@ -331,7 +362,22 @@ fn step_grid(
                 {
                     state.drum.selected = Some((track.id, channel.key));
                 }
+                let open_roll = ui.add_sized(roll_size, egui::Button::new("Roll"));
+                open_roll.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        format!("Piano roll for {}", channel.name),
+                    )
+                });
+                if open_roll
+                    .on_hover_text("Open this sound’s piano roll")
+                    .clicked()
+                {
+                    state.drum_roll.open(track.id, channel.key, state.bar);
+                }
                 for (column, &cell) in cells[usize::from(channel.key)].iter().enumerate() {
+                    let start = begin + column as Frame * step;
                     let active = cell.is_some();
                     let fill = if active && channel.muted {
                         PURPLE.gamma_multiply(0.46)
@@ -359,10 +405,13 @@ fn step_grid(
                         );
                     }
                     if response.clone().on_hover_text(&name).clicked() {
-                        if let Some(i) = cell {
-                            *edit = Some(Edit::RemoveStep(i));
+                        if cell.is_some() {
+                            *edit = Some(Edit::ClearStep {
+                                key: channel.key,
+                                start,
+                                step,
+                            });
                         } else {
-                            let start = begin + column as Frame * step;
                             let frames = step.min(
                                 MAX_TIMELINE_FRAMES.saturating_sub(start + release_frames(rate)),
                             );
@@ -372,6 +421,7 @@ fn step_grid(
                                     frames,
                                     key: channel.key,
                                     velocity: 100,
+                                    drum_pitch: None,
                                 }));
                             }
                         }
@@ -390,7 +440,11 @@ fn step_grid(
                                 *edit = Some(Edit::Velocity(i, velocity));
                             }
                             if ui.button("Clear step").clicked() {
-                                *edit = Some(Edit::RemoveStep(i));
+                                *edit = Some(Edit::ClearStep {
+                                    key: channel.key,
+                                    start,
+                                    step,
+                                });
                                 ui.close();
                             }
                         });

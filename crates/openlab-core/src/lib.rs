@@ -3,8 +3,8 @@
 mod drums;
 mod song;
 pub use drums::{
-    DrumChannel, DrumSource, MAX_DRUM_SAMPLE_FRAMES, MAX_DRUM_SAMPLE_SECONDS, STOCK_DRUMS,
-    stock_drum_frames, stock_drum_name,
+    DRUM_ROOT, DrumChannel, DrumSource, MAX_DRUM_SAMPLE_FRAMES, MAX_DRUM_SAMPLE_SECONDS,
+    STOCK_DRUMS, drum_pitch_ratio, drum_release_frames, stock_drum_frames, stock_drum_name,
 };
 pub use song::{SongSection, night_drive, song_sheet};
 
@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 pub const NOTE_RELEASE_MS: u64 = 60;
 // Leave header room in a classic RIFF file containing two float32 channels.
 pub const MAX_TIMELINE_FRAMES: Frame = (u32::MAX as Frame - 128) / 8;
@@ -91,6 +91,9 @@ pub struct Note {
     pub frames: Frame,
     pub key: u8,
     pub velocity: u8,
+    /// Drum piano rolls use a separate pitch, while key still addresses the sound channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drum_pitch: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -271,7 +274,10 @@ impl Session {
                     (1..=note_limit).contains(&note.frames)
                         && note.start <= note_limit - note.frames
                         && note.key < 128
-                        && (1..=127).contains(&note.velocity),
+                        && (1..=127).contains(&note.velocity)
+                        && note.drum_pitch.is_none_or(|pitch| pitch < 128
+                            && track.kind == TrackKind::Drums
+                            && track.drum_channels.is_some()),
                     "Invalid MIDI note"
                 );
             }
@@ -322,7 +328,7 @@ impl Session {
     }
 
     pub fn upgrade(&mut self) -> Result<()> {
-        if matches!(self.schema_version, 1..=5) {
+        if matches!(self.schema_version, 1..=6) {
             self.schema_version = SCHEMA_VERSION;
         }
         self.validate()
@@ -356,9 +362,13 @@ impl Session {
             .filter(|clip| clip.audible())
             .map(|clip| clip.start + clip.frames(&self.assets[&clip.asset]))
             .chain(track.notes.iter().map(|note| {
-                let scheduled = note.frames + release_frames(self.sample_rate);
-                (note.start + scheduled.max(drum_lengths[usize::from(note.key)]))
-                    .min(MAX_TIMELINE_FRAMES)
+                let duration = if note.drum_pitch.is_some() {
+                    note.frames + drum_release_frames(self.sample_rate)
+                } else {
+                    (note.frames + release_frames(self.sample_rate))
+                        .max(drum_lengths[usize::from(note.key)])
+                };
+                (note.start + duration).min(MAX_TIMELINE_FRAMES)
             }))
             .max()
             .unwrap_or_default()

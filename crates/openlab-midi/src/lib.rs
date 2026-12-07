@@ -112,6 +112,7 @@ fn parse(bytes: &[u8], rate: u32, origin: Frame, default_name: &str) -> Result<V
                                     frames: end - start,
                                     key: key.as_int(),
                                     velocity,
+                                    drum_pitch: None,
                                 });
                             }
                         }
@@ -295,7 +296,8 @@ mod tests {
                 start: 12_480,
                 frames: 36_000,
                 key: 60,
-                velocity: 92
+                velocity: 92,
+                drum_pitch: None,
             }
         );
         assert_eq!(tracks[1].kind, TrackKind::Drums);
@@ -316,6 +318,7 @@ mod tests {
             frames: 5_013,
             key: 72,
             velocity: 105,
+            drum_pitch: None,
         });
         session.tracks.push(track);
         export(&session, &path).unwrap();

@@ -1,14 +1,23 @@
 use crate::{finite_sample, instrument::Voice};
 use anyhow::{Context, Result, ensure};
-use openlab_core::{DrumSource, Frame, Note, TrackKind, stock_drum_frames};
+use openlab_core::{
+    DrumSource, Frame, Note, TrackKind, drum_pitch_ratio, drum_release_frames, stock_drum_frames,
+};
 use openlab_dsp::db_gain;
 use openlab_project::{RenderDrum, WavInput};
 
 pub(crate) struct Drum {
     samples: Vec<[f32; 2]>,
-    duration: Frame,
     speed: f64,
     levels: [f64; 2],
+    fades: [f32; 2],
+}
+
+pub(crate) struct DrumHit {
+    pub(crate) length: Frame,
+    natural: Frame,
+    speed: f64,
+    sustain: Frame,
     fades: [Frame; 2],
 }
 
@@ -77,40 +86,59 @@ impl Drum {
         }
 
         let speed = channel.speed();
-        let duration = (samples.len() as f64 / speed).ceil() as Frame;
         let gain = db_gain(f64::from(channel.gain_db));
         let pan = f64::from(channel.pan);
-        let fades = [channel.fade_in, channel.fade_out]
-            .map(|f| (f64::from(f) * duration as f64).round() as Frame);
+        let fades = [channel.fade_in, channel.fade_out];
         Ok(Self {
             samples,
-            duration,
             speed,
             levels: [gain * (1. - pan.max(0.)), gain * (1. + pan.min(0.))],
             fades,
         })
     }
 
-    pub(crate) fn duration(&self) -> Frame {
-        self.duration
+    pub(crate) fn hit(&self, note: Note, rate: u32) -> DrumHit {
+        let speed = self.speed * drum_pitch_ratio(note.drum_pitch);
+        let natural = (self.samples.len() as f64 / speed).ceil() as Frame;
+        let sustain = if note.drum_pitch.is_some() {
+            note.frames.min(natural)
+        } else {
+            natural
+        };
+        let length = (sustain + drum_release_frames(rate)).min(natural);
+        let fades = self
+            .fades
+            .map(|f| (f64::from(f) * natural as f64).round() as Frame);
+        DrumHit {
+            length,
+            natural,
+            speed,
+            sustain,
+            fades,
+        }
     }
 
-    pub(crate) fn sample(&self, offset: Frame, velocity: u8) -> [f64; 2] {
-        let at = offset as f64 * self.speed;
+    pub(crate) fn sample(&self, offset: Frame, velocity: u8, hit: &DrumHit) -> [f64; 2] {
+        let at = offset as f64 * hit.speed;
         let i = (at as usize).min(self.samples.len() - 1);
         let fraction = at.fract();
         let next = self.samples[(i + 1).min(self.samples.len() - 1)];
-        let fade_in = if self.fades[0] == 0 {
+        let fade_in = if hit.fades[0] == 0 {
             1.
         } else {
-            (offset as f64 / self.fades[0] as f64).min(1.)
+            (offset as f64 / hit.fades[0] as f64).min(1.)
         };
-        let fade_out = if self.fades[1] == 0 {
+        let fade_out = if hit.fades[1] == 0 {
             1.
         } else {
-            ((self.duration - 1 - offset) as f64 / self.fades[1] as f64).min(1.)
+            ((hit.natural - 1 - offset) as f64 / hit.fades[1] as f64).min(1.)
         };
-        let level = fade_in * fade_out * f64::from(velocity) / 127.;
+        let gate = if offset < hit.sustain || hit.length == hit.sustain {
+            1.
+        } else {
+            (hit.length - 1 - offset) as f64 / (hit.length - hit.sustain) as f64
+        };
+        let level = gate * fade_in * fade_out * f64::from(velocity) / 127.;
         std::array::from_fn(|ch| {
             let a = f64::from(self.samples[i][ch]);
             let b = f64::from(next[ch]);
@@ -126,6 +154,7 @@ fn stock_voice(key: u8, rate: u32) -> Voice {
             frames: stock_drum_frames(key, rate),
             key,
             velocity: 127,
+            drum_pitch: None,
         },
         TrackKind::Drums,
         rate,

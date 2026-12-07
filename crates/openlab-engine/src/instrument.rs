@@ -1,4 +1,4 @@
-use crate::drums::Drum;
+use crate::drums::{Drum, DrumHit};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Note, TrackKind, release_frames};
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ pub struct Voice {
     hz: f64,
     kind: TrackKind,
     end: Frame,
-    drum_sample: Option<Arc<Drum>>,
+    drum_sample: Option<(Arc<Drum>, DrumHit)>,
 }
 
 impl Voice {
@@ -33,15 +33,16 @@ impl Voice {
 
     pub fn sampled_drum(note: Note, rate: u32, sound: Arc<Drum>) -> Self {
         let mut voice = Self::new(note, TrackKind::Drums, rate);
-        voice.end = (note.start + sound.duration()).min(MAX_TIMELINE_FRAMES);
-        voice.drum_sample = Some(sound);
+        let hit = sound.hit(note, rate);
+        voice.end = (note.start + hit.length).min(MAX_TIMELINE_FRAMES);
+        voice.drum_sample = Some((sound, hit));
         voice
     }
 
     pub fn sample(&self, frame: Frame) -> [f64; 2] {
         let offset = frame - self.note.start;
-        if let Some(drum) = &self.drum_sample {
-            return drum.sample(offset, self.note.velocity);
+        if let Some((drum, hit)) = &self.drum_sample {
+            return drum.sample(offset, self.note.velocity, hit);
         }
         let t = offset as f64 / self.rate;
         let gate = self.note.frames as f64 / self.rate;

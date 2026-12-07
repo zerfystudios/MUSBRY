@@ -3,6 +3,80 @@ use openlab_engine::export_wav;
 use openlab_project::{Project, RecordingWav, WavInput};
 use std::{fs, path::Path};
 
+#[test]
+fn piano_roll_notes_keep_their_channel_and_render_pitch_gate_and_velocity() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("Pitched.openlab");
+    let mut project = Project::create(&root, "Pitched".into(), 48_000).unwrap();
+    let mut track = Track::new("Pitched kit".into());
+    let id = track.id;
+    track.kind = TrackKind::Drums;
+    track.drum_channels = Some(DrumChannel::defaults(&[]));
+    track.notes = vec![
+        Note {
+            start: 0,
+            frames: 2400,
+            key: 36,
+            velocity: 127,
+            drum_pitch: Some(openlab_core::DRUM_ROOT),
+        },
+        Note {
+            start: 6000,
+            frames: 2400,
+            key: 36,
+            velocity: 64,
+            drum_pitch: Some(openlab_core::DRUM_ROOT + 12),
+        },
+    ];
+    project
+        .edit(|song| {
+            song.tracks.push(track);
+            Ok(())
+        })
+        .unwrap();
+    let sample = project.next_asset().unwrap();
+    let mut wav = RecordingWav::create(&sample.path, 48_000, 1).unwrap();
+    for frame in 0..24_000 {
+        let signal = (std::f64::consts::TAU * 440. * f64::from(frame) / 48_000.).sin() as f32 * 0.5;
+        wav.write([signal, 0.]).unwrap();
+    }
+    wav.finish().unwrap();
+    project
+        .attach_drum_sample(id, Some(36), sample.id, "Tone".into())
+        .unwrap();
+    project.save().unwrap();
+    drop(project);
+    let project = Project::open(&root.join("Project.openlab"))
+        .unwrap()
+        .project;
+    assert_eq!(
+        project.session().tracks[0].notes[1].drum_pitch,
+        Some(openlab_core::DRUM_ROOT + 12)
+    );
+    let exported = folder.path().join("Pitched.wav");
+    let report = export_wav(project.timeline(0).unwrap(), &exported).unwrap();
+    assert_eq!(report.frames, 8640);
+    let mut frames = vec![[0.; 2]; report.frames as usize];
+    WavInput::open(&exported)
+        .unwrap()
+        .read_at(0, &mut frames)
+        .unwrap();
+    let crossings = |slice: &[[f32; 2]]| {
+        slice
+            .windows(2)
+            .filter(|w| w[0][0] <= 0. && w[1][0] > 0.)
+            .count()
+    };
+    let first = &frames[..2400];
+    let octave = &frames[6000..8400];
+    assert_eq!(crossings(first), 22);
+    assert_eq!(crossings(octave), 44);
+    let peak = |samples: &[[f32; 2]]| samples.iter().map(|s| s[0].abs()).fold(0_f32, f32::max);
+    assert!((peak(octave) / peak(first) - 64. / 127.).abs() < 0.002);
+    assert!(frames[2640..6000].iter().all(|&frame| frame == [0.; 2]));
+    assert_eq!(frames[8639], [0.; 2]);
+}
+
 fn make_sample(path: &Path, value: impl Fn(u32) -> [f32; 2]) {
     let mut wav = RecordingWav::create(path, 48_000, 2).unwrap();
     for frame in 0..4_800 {
@@ -27,6 +101,7 @@ fn drum_wavs_round_trip_trigger_at_steps_and_follow_sampler_controls() {
                 frames: 1,
                 key: 36,
                 velocity: 127,
+                drum_pitch: None,
             });
             session.tracks.push(track);
             Ok(())

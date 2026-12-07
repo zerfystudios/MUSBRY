@@ -77,6 +77,7 @@ pub fn night_drive(rate: u32) -> (Vec<Track>, Vec<SongSection>) {
             frames: at(start + steps) - at(start),
             key,
             velocity,
+            drum_pitch: None,
         });
     };
     for (bar, (bass, chord)) in [

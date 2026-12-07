@@ -13,6 +13,7 @@ pub struct Editors {
     automation_db: f32,
     pub(crate) bar: u32,
     pub(crate) drum: crate::drums::Inspector,
+    pub(crate) drum_roll: crate::drum_roll::Roll,
     pub bpm: u32,
     octave: u8,
     note: Option<(Uuid, usize, Note, Note)>,
@@ -27,6 +28,7 @@ impl Default for Editors {
             automation_db: 0.0,
             bar: 1,
             drum: crate::drums::Inspector::default(),
+            drum_roll: crate::drum_roll::Roll::default(),
             bpm: 120,
             octave: 4,
             note: None,
@@ -258,6 +260,7 @@ fn midi(
                                                 frames,
                                                 key,
                                                 velocity: 100,
+                                                drum_pitch: None,
                                             }));
                                         }
                                     }

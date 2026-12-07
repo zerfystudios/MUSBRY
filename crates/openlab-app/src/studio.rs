@@ -274,7 +274,9 @@ impl Studio {
                     | Action::Redo
                     | Action::AddTrack(_)
                     | Action::DeleteTrack(_)
-                    | Action::Drum(crate::drums::Command::Preview { .. })
+                    | Action::Drum(
+                        crate::drums::Command::Preview { .. } | crate::drums::Command::Seek(_)
+                    )
             ),
             Some(Job::Record(..)) => matches!(action, Action::Save),
             _ => false,
@@ -287,8 +289,18 @@ impl Studio {
                 use crate::drums::Command;
                 let project = self.project.as_ref().context("Project is closed")?;
                 match command {
-                    Command::Preview { track, key } => {
-                        let timeline = project.drum_preview(track, key)?;
+                    Command::Seek(frame) => {
+                        self.cursor = frame;
+                        if let Some(Job::Play(op)) = &self.job {
+                            op.seek(frame);
+                        }
+                    }
+                    Command::Preview { track, key, pitch } => {
+                        let timeline = if pitch.is_some() {
+                            project.drum_note_preview(track, key, pitch)?
+                        } else {
+                            project.drum_preview(track, key)?
+                        };
                         self.drum_preview = None;
                         self.drum_preview = Some(Operation::audition_mix(
                             project.root().to_owned(),
@@ -1244,6 +1256,7 @@ impl eframe::App for Studio {
                 && self.selected_clip.is_none()
                 && self.drag.is_none()
                 && let Some(track) = self.selected_track
+                && !self.editors.drum_roll.is_open_for(track)
                 && ctx
                     .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
             {

@@ -16,7 +16,7 @@ Run `scripts/package-preview.ps1` after the locked Windows release build. The sc
 
 ## Drum sampling
 
-Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-drums.ps1` on Windows. It adds and replaces WAV channels, edits a sampler effect, sets steps, saves the kit and exports audio with both samples. The Rust drum sampler integration test checks frame timing, stereo output, pitch, trim, reverse, fades, persistence and undo.
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-drums.ps1` on Windows. It adds and replaces WAV channels, edits a sampler effect, sets steps, saves the kit and exports audio with both samples. The Rust drum sampler integration tests check frame timing, stereo output, pitch, trim, reverse, fades, persistence, undo and note gating. Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-drum-roll.ps1` for native per-sound drawing, movement, resize, velocity, clipboard editing and undo.
 
 ## Arrangement editing
 

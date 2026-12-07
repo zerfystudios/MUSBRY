@@ -48,6 +48,7 @@
 - [x] Add an editable stock rack with six tested processors, eight factory settings, reorder, bypass and project recall.
 - [x] Add a polyphonic synth, procedural drum voices and a piano grid.
 - [x] Add a 16-step drum rack with expandable stock and project-owned WAV channels, a sampler inspector, preview, and live and offline playback.
+- [x] Add per-channel drum piano rolls with pitched notes, gated lengths, a velocity lane, selection, snapping and project undo.
 - [x] Validate isolated stereo WAV processing with real VST3 and CLAP effects and rerun all 30 module scans.
 - [x] Import Windows x64 VST3/CLAP modules from the native browser and print compatible effects to a reversible clip render.
 - [x] Add original stock chains and expose the rack from the track header and dock.

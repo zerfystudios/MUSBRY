@@ -214,6 +214,7 @@ fn synth_and_drum_notes_render_distinct_audio_on_the_timeline() {
                 frames: 9_600,
                 key: 69,
                 velocity: 100,
+                drum_pitch: None,
             });
             let mut drums = Track::new("Drums".into());
             drums.kind = TrackKind::Drums;
@@ -222,6 +223,7 @@ fn synth_and_drum_notes_render_distinct_audio_on_the_timeline() {
                 frames: 6_000,
                 key: 36,
                 velocity: 100,
+                drum_pitch: None,
             });
             session.tracks.extend([synth, drums]);
             Ok(())

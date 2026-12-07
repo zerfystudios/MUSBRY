@@ -5,6 +5,16 @@ use std::collections::BTreeMap;
 
 pub const MAX_DRUM_SAMPLE_SECONDS: u32 = 10;
 pub const MAX_DRUM_SAMPLE_FRAMES: Frame = 8_388_608;
+pub const DRUM_ROOT: u8 = 60;
+
+pub fn drum_pitch_ratio(pitch: Option<u8>) -> f64 {
+    2_f64.powf((f64::from(pitch.unwrap_or(DRUM_ROOT)) - f64::from(DRUM_ROOT)) / 12.)
+}
+
+pub fn drum_release_frames(rate: u32) -> Frame {
+    Frame::from(rate / 200).max(1)
+}
+
 pub const STOCK_DRUMS: &[u8] = &[36, 39, 42, 38, 46, 37, 45];
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
