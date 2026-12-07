@@ -16,7 +16,7 @@ Run `scripts/package-preview.ps1` after the locked Windows release build. The sc
 
 ## FX rack
 
-Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-fx.ps1 -Screenshot` on Windows. The test applies Laroi Preset, checks bypass and undo, exports and reloads the preset, and renders a wet WAV with its tail.
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-fx.ps1 -Screenshot` on Windows. The test applies Laroi Preset, checks bypass and undo, exports and reloads the preset, and renders a wet WAV with its tail. Pass `-PresetName midwxst` to run the same checks with the 31% mix, 21% size and 10% tone Room Reverb settings.
 
 ## Vocal workbench
 

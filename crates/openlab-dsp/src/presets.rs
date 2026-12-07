@@ -2,65 +2,71 @@ use crate::Effect::{self, *};
 
 use crate::VocalFx;
 
-pub const LAROI_PRESET: &[Effect] = &[
-    Vocal {
-        processor: VocalFx::KneeComp {
-            threshold: -19.,
-            ratio: 3.1,
-            attack_ms: 22.,
-            release_ms: 90.,
-            knee: 6.,
+pub const LAROI_PRESET: &[Effect] = &vocal_chain(0.12, 0.12);
+const MIDWXST_PRESET: &[Effect] = &vocal_chain(0.31, 0.21);
+
+const fn vocal_chain(reverb_mix: f32, reverb_size: f32) -> [Effect; 7] {
+    [
+        Vocal {
+            processor: VocalFx::KneeComp {
+                threshold: -19.,
+                ratio: 3.1,
+                attack_ms: 22.,
+                release_ms: 90.,
+                knee: 6.,
+            },
         },
-    },
-    Vocal {
-        processor: VocalFx::Gate {
-            threshold: -30.2,
-            attack_ms: 5.,
-            release_ms: 200.,
+        Vocal {
+            processor: VocalFx::Gate {
+                threshold: -30.2,
+                attack_ms: 5.,
+                release_ms: 200.,
+            },
         },
-    },
-    Vocal {
-        processor: VocalFx::DeEsser {
-            threshold: -20.4,
-            hz: 13982.,
+        Vocal {
+            processor: VocalFx::DeEsser {
+                threshold: -20.4,
+                hz: 13982.,
+            },
         },
-    },
-    Vocal {
-        processor: VocalFx::ToneEq {
-            low: -2.5,
-            mid: 0.,
-            high: 3.,
-            mid_hz: 1030.,
+        Vocal {
+            processor: VocalFx::ToneEq {
+                low: -2.5,
+                mid: 0.,
+                high: 3.,
+                mid_hz: 1030.,
+            },
         },
-    },
-    Vocal {
-        processor: VocalFx::FilterDelay {
-            ms: 225.,
-            feedback: 0.20,
-            high_pass: 310.,
-            low_pass: 5400.,
-            dry: 1.,
-            wet: 0.15,
-            level: 0.,
+        Vocal {
+            processor: VocalFx::FilterDelay {
+                ms: 225.,
+                feedback: 0.20,
+                high_pass: 310.,
+                low_pass: 5400.,
+                dry: 1.,
+                wet: 0.15,
+                level: 0.,
+            },
         },
-    },
-    Vocal {
-        processor: VocalFx::GraphicEq {
-            bands: [0.; 7],
-            level: 0.,
+        Vocal {
+            processor: VocalFx::GraphicEq {
+                bands: [0.; 7],
+                level: 0.,
+            },
         },
-    },
-    Vocal {
-        processor: VocalFx::Room {
-            mix: 0.12,
-            size: 0.12,
-            tone: 0.10,
+        Vocal {
+            processor: VocalFx::Room {
+                mix: reverb_mix,
+                size: reverb_size,
+                tone: 0.10,
+            },
         },
-    },
-];
+    ]
+}
 
 pub const FACTORY_CHAINS: &[(&str, &[Effect])] = &[
     ("Laroi Preset", LAROI_PRESET),
+    ("midwxst", MIDWXST_PRESET),
     (
         "Vocal • Clear Lead",
         &[

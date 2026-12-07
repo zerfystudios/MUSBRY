@@ -33,7 +33,7 @@ Choose **Create Night Drive session** on the home screen to save a playable, fou
 
 See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 
-**Laroi Preset** reconstructs the supplied seven-effect vocal chain with native stock processors. Open a track’s **FX rack → Factory chains** to load it. [Settings and effect mapping](docs/laroi-preset.md)
+**Laroi Preset** and **midwxst** use seven native stock effects to recreate the supplied vocal chains. **midwxst** uses 31% reverb mix, 21% size and 10% tone. Open a track’s **FX rack → Factory chains** to load either preset. [Settings and effect mapping](docs/laroi-preset.md)
 
 ## First project
 

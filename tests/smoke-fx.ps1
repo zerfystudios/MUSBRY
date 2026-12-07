@@ -2,7 +2,9 @@ param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
     [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/fx-' + [Guid]::NewGuid())),
     [string]$ImportPreset,
-    [switch]$Screenshot
+    [switch]$Screenshot,
+    [ValidateSet('Laroi Preset', 'midwxst')]
+    [string]$PresetName = 'Laroi Preset'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -13,14 +15,25 @@ $project = Join-Path $dir 'Vocal Rack.openlab'
 $manifest = Join-Path $project 'Project.openlab'
 $source = Join-Path $dir 'Vocal fixture.wav'
 if ($ImportPreset) { $ImportPreset = (Resolve-Path -LiteralPath $ImportPreset).Path }
-function Assert-LaroiRack {
+function Assert-VocalRack {
     $track = (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).tracks[0]
     $expected = 'knee_comp,gate,de_esser,tone_eq,filter_delay,graphic_eq,room'
-    if ($track.rack_name -ne 'Laroi Preset' -or ($track.inserts.settings.kind -join ',') -ne $expected -or !$track.inserts[0].enabled) {
+    if ($track.rack_name -cne $PresetName -or ($track.inserts.settings.kind -join ',') -ne $expected -or ($track.inserts.enabled -contains $false)) {
         throw 'Unexpected rack name, processor order, or bypass state'
     }
-    if ($track.inserts[1].settings.threshold -ne -30.2 -or $track.inserts[2].settings.hz -ne 13982) {
-        throw 'Visible reference values did not make it into the project'
+    $gate = $track.inserts[1].settings
+    if ($gate.threshold -ne -30.2 -or $gate.attack_ms -ne 5 -or $gate.release_ms -ne 200) {
+        throw 'Unexpected Noise Gate settings'
+    }
+    $deEsser = $track.inserts[2].settings
+    if ($deEsser.threshold -ne -20.4 -or $deEsser.hz -ne 13982) {
+        throw 'Unexpected De-Esser settings'
+    }
+    $room = $track.inserts[-1].settings
+    $mix = if ($PresetName -eq 'midwxst') { 0.31 } else { 0.12 }
+    $size = if ($PresetName -eq 'midwxst') { 0.21 } else { 0.12 }
+    if ($room.mix -ne $mix -or $room.size -ne $size -or $room.tone -ne 0.10) {
+        throw 'Unexpected Room Reverb settings'
     }
 }
 if ($Screenshot) {
@@ -52,7 +65,8 @@ function Save-RackPreview {
     $dc = $graphics.GetHdc()
     try { if (!([OpenLabRackPreview]::PrintWindow($handle,$dc,3))) { throw 'Could not capture rack' } }
     finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
-    try { $bitmap.Save((Join-Path $dir 'laroi-rack.png'),[Drawing.Imaging.ImageFormat]::Png) }
+    $preview = if ($PresetName -eq 'midwxst') { 'midwxst-rack.png' } else { 'laroi-rack.png' }
+    try { $bitmap.Save((Join-Path $dir $preview),[Drawing.Imaging.ImageFormat]::Png) }
     finally { $bitmap.Dispose() }
 }
 $script:app = Start-Process -FilePath $exe -PassThru
@@ -83,7 +97,7 @@ try {
     $null = Wait-Node -Window OpenLab -Name 'WAV exported' -Prefix
     Press 'FX rack'
     Press 'Factory chains'
-    Press 'Laroi Preset'
+    Press $PresetName
     $null = Wait-Node -Window OpenLab -Name 'Digital Compressor'
     Press 'Bypass'
     $null = Wait-Node -Window OpenLab -Name 'Enable'
@@ -91,10 +105,10 @@ try {
     $null = Wait-Node -Window OpenLab -Name 'Edit undone'
     Press 'Save'
     $null = Wait-Node -Window OpenLab -Name 'Project saved'
-    Assert-LaroiRack
+    Assert-VocalRack
     Save-RackPreview
     Press 'Save rack preset'
-    $preset=Join-Path $dir 'Laroi Preset.olpreset'
+    $preset=Join-Path $dir "$PresetName.olpreset"
     Choose-File 'Save rack preset' $preset
     Press 'Factory chains'
     Press ('Vocal ' + [char]0x2022 + ' Clear Lead')
@@ -103,11 +117,11 @@ try {
     $null = Wait-Node -Window OpenLab -Name 'Digital Compressor'
     Press 'Save'
     $null = Wait-Node -Window OpenLab -Name 'Project saved'
-    Assert-LaroiRack
+    Assert-VocalRack
     Press 'Export WAV'
-    $wet=Join-Path $dir 'Laroi Preset Render.wav'
+    $wet=Join-Path $dir "$PresetName Render.wav"
     Choose-File 'Export stereo WAV' $wet
     $null = Wait-Node -Window OpenLab -Name 'WAV exported' -Prefix
     if ((Get-Item $wet).Length -le (Get-Item $dry).Length) { throw 'Expected delay and room tail in the exported WAV' }
 } finally { Stop-App }
-"FX rack workflow passed. Artifacts are in $dir"
+"FX rack workflow passed for $PresetName. Artifacts are in $dir"
