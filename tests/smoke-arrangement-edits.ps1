@@ -1,6 +1,7 @@
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/arrangement-edits-' + [Guid]::NewGuid()))
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/arrangement-edits-' + [Guid]::NewGuid())),
+    [switch]$TrackTools
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -35,11 +36,13 @@ function Send-Shortcut([string]$Keys) {
     [Windows.Forms.SendKeys]::SendWait($Keys)
 }
 
-function Move-Pointer([Drawing.Point]$From, [Drawing.Point]$To = $From) {
+function Move-Pointer([Drawing.Point]$From, [Drawing.Point]$To = $From, [switch]$Secondary) {
     $null = Get-ForegroundStudio
     [Windows.Forms.Cursor]::Position = $From
     Start-Sleep -Milliseconds 100
-    [ArrangementEditPointer]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    $down = if ($Secondary) { 8 } else { 2 }
+    $up = if ($Secondary) { 16 } else { 4 }
+    [ArrangementEditPointer]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
     try {
         Start-Sleep -Milliseconds 85
         if ($From -ne $To) {
@@ -49,7 +52,7 @@ function Move-Pointer([Drawing.Point]$From, [Drawing.Point]$To = $From) {
             [Windows.Forms.Cursor]::Position = $To
             Start-Sleep -Milliseconds 100
         }
-    } finally { [ArrangementEditPointer]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+    } finally { [ArrangementEditPointer]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 120
 }
 
@@ -77,6 +80,7 @@ try {
     $writer.Write([byte[]]::new($bytes))
 } finally { $writer.Dispose() }
 
+$clipboard = if ($TrackTools) { [Windows.Forms.Clipboard]::GetDataObject() }
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press 'New project'
@@ -146,8 +150,70 @@ try {
     Send-Shortcut '^+z'
     $null = Wait-Node -Window OpenLab -Name 'Edit redone'
     if ((Save-Manifest).tracks.Count -ne 2) { throw 'Redo did not remove the track again' }
+
+    if ($TrackTools) {
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $header = (Wait-Node -Window OpenLab -Name 'Audio 2').Current.BoundingRectangle
+        Move-Pointer ([Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2)))
+        Send-Shortcut '^c'
+        $null = Wait-Node -Window OpenLab -Name 'Track copied'
+        Send-Shortcut '^v'
+        $null = Wait-Node -Window OpenLab -Name 'Track pasted'
+        $pasted = Save-Manifest
+        $copy = $pasted.tracks[2]
+        if ($pasted.tracks.Count -ne 4 -or $copy.name -ne 'Audio 2 copy' -or
+            $copy.clips[0].asset -ne $clip.asset -or $copy.clips[0].id -eq $clip.id) {
+            throw 'The pasted track did not get its own clip with shared source media'
+        }
+
+        $header = (Wait-Node -Window OpenLab -Name 'Audio 2 copy').Current.BoundingRectangle
+        $from = [Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2))
+        Move-Pointer $from ([Drawing.Point]::new($from.X, [int]($ruler.Bottom + 10 * $scale)))
+        if ((Save-Manifest).tracks[0].id -ne $copy.id) { throw 'Dragging the header did not move the pasted track above the original' }
+
+        Move-Pointer $origin
+        Press 'Clip controls'
+        $paint = (Wait-Node -Window OpenLab -Name 'Paint repeats').Current.BoundingRectangle
+        Move-Pointer ([Drawing.Point]::new([int]($paint.Left + $paint.Width / 2), [int]($paint.Top + $paint.Height / 2)))
+        $through = [Drawing.Point]::new([int]($ruler.Left + 7.2 * 48 * $scale), $leadY)
+        Move-Pointer $origin $through -Secondary
+        $painted = Save-Manifest
+        $afterPaint = $painted.tracks[0].clips
+        $expected = @(0, (2 * $painted.sample_rate), (4 * $painted.sample_rate), (6 * $painted.sample_rate))
+        if (($afterPaint.start -join ',') -ne ($expected -join ',') -or
+            $painted.tracks[2].clips.Count -ne 1) {
+            throw ('Right-drag did not paint contiguous repeats. ' + ($afterPaint.start -join ','))
+        }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        if ((Save-Manifest).tracks[0].clips.Count -ne 1) { throw 'Undo did not remove the whole brush stroke' }
+        Press 'Clip controls'
+
+        Press 'Add track'
+        Press 'Drum track'
+        $null = Wait-Node -Window OpenLab -Name 'Kick step 16'
+        Start-Sleep -Milliseconds 400
+        $rack = (Wait-Node -Window OpenLab -Name 'Drum sequencer').Current.BoundingRectangle
+        $grip = [Drawing.Point]::new([int]($rack.Right - 3 * $scale), [int]($rack.Bottom - 3 * $scale))
+        if ($rack.Width -lt 300 -or $rack.Height -lt 120) { throw "Invalid drum rack bounds $rack" }
+        Move-Pointer $grip ([Drawing.Point]::new([int]($grip.X + 440 * $scale), $grip.Y))
+        Press 'Kick bar 2 step 1'
+        $wide = Save-Manifest
+        $drum = $wide.tracks[-1]
+        $bar = [Math]::Floor($wide.sample_rate * 60 / (120 * 4)) * 16
+        if ($drum.notes.Count -ne 1 -or $drum.notes[0].start -ne $bar) {
+            throw 'The step revealed by resizing did not land in the next bar'
+        }
+    }
 } catch {
     Write-Host $_.ScriptStackTrace
     throw
-} finally { Stop-App }
+} finally {
+    Stop-App
+    if ($TrackTools -and [Windows.Forms.Clipboard]::GetText().StartsWith('OpenLab track ')) {
+        if ($clipboard) { [Windows.Forms.Clipboard]::SetDataObject($clipboard, $true) }
+        else { [Windows.Forms.Clipboard]::Clear() }
+    }
+}
 "Arrangement edit smoke passed. Artifacts are in $dir"

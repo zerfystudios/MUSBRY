@@ -135,6 +135,112 @@ fn deleting_a_track_reconnects_bus_routes_and_undo_restores_the_track() {
     assert_eq!(project.session().tracks.len(), 2);
 }
 
+#[test]
+fn copying_and_reordering_tracks_preserves_media_and_undo() {
+    use openlab_core::{Track, TrackKind};
+    let folder = tempfile::tempdir().unwrap();
+    let mut project = Project::create(
+        &folder.path().join("Arrange.openlab"),
+        "Arrange".into(),
+        48_000,
+    )
+    .unwrap();
+    let file = project.next_asset().unwrap();
+    sample(&file.path, 48_000);
+    let first = project.attach(file.id, "Source".into(), None, 32).unwrap();
+    let source = project.session().tracks[0].id;
+    let other = project.next_asset().unwrap();
+    sample(&other.path, 48_000);
+    project
+        .attach(other.id, "Retake".into(), Some(source), 32)
+        .unwrap();
+    let mut bus = Track::new("Mix".into());
+    bus.kind = TrackKind::Bus;
+    let bus_id = bus.id;
+    project
+        .edit(|song| {
+            song.tracks[0].output = Some(bus_id);
+            song.tracks[0].gain_db = -4.;
+            song.tracks.push(bus);
+            Ok(())
+        })
+        .unwrap();
+    let source = project.session().tracks[0].clone();
+    let duplicate = project
+        .edit(|song| Ok(song.paste_track(source.clone(), Some(source.id))))
+        .unwrap();
+    let copied = &project.session().tracks[1];
+    assert_eq!(copied.id, duplicate);
+    assert_eq!(copied.output, Some(bus_id));
+    assert_eq!(copied.gain_db, -4.);
+    assert_ne!(copied.clips[0].id, first);
+    assert_eq!(copied.clips[0].start, 32);
+    assert_eq!(copied.clips[0].asset, file.id);
+    assert_ne!(
+        copied.clips[0].take.unwrap().group,
+        source.clips[0].take.unwrap().group
+    );
+    assert_eq!(
+        copied.clips[0].take.unwrap().group,
+        copied.clips[1].take.unwrap().group
+    );
+    project
+        .edit(|song| song.reorder_track(duplicate, 0))
+        .unwrap();
+    assert_eq!(project.session().tracks[0].id, duplicate);
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks[1].id, duplicate);
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks.len(), 2);
+}
+
+#[test]
+fn painting_uses_the_trimmed_length_and_stops_at_other_audio() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut project =
+        Project::create(&folder.path().join("Loops.openlab"), "Loops".into(), 48_000).unwrap();
+    let file = project.next_asset().unwrap();
+    let mut wav = RecordingWav::create(&file.path, 48_000, 1).unwrap();
+    for _ in 0..100 {
+        wav.write([0.25, 0.]).unwrap();
+    }
+    wav.finish().unwrap();
+    let clip = project.attach(file.id, "Loop".into(), None, 10).unwrap();
+    let track = project.session().tracks[0].id;
+    let obstacle = project.next_asset().unwrap();
+    sample(&obstacle.path, 48_000);
+    project
+        .attach(obstacle.id, "Obstacle".into(), Some(track), 145)
+        .unwrap();
+    project
+        .edit(|song| {
+            song.trim(clip, 20, true)?;
+            song.trim(clip, 60, false)
+        })
+        .unwrap();
+    project.edit(|song| song.paint_repeats(clip, 250)).unwrap();
+    let lane = &project.session().tracks[0];
+    let loops: Vec<_> = lane
+        .clips
+        .iter()
+        .filter(|item| item.asset == file.id)
+        .collect();
+    assert_eq!(
+        loops.iter().map(|item| item.start).collect::<Vec<_>>(),
+        [20, 60, 100]
+    );
+    assert!(
+        loops
+            .iter()
+            .all(|item| item.source_start == 10 && item.length == Some(40))
+    );
+    let revision = project.session().revision;
+    project.edit(|song| song.paint_repeats(clip, 250)).unwrap();
+    assert_eq!(project.session().revision, revision);
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks[0].clips.len(), 2);
+}
+
 fn sample(path: &Path, rate: u32) {
     let mut wav = RecordingWav::create(path, rate, 1).unwrap();
     wav.write([0.25, 0.0]).unwrap();

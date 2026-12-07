@@ -37,7 +37,8 @@ pub struct Studio {
     selected_clip: Option<Uuid>,
     zoom: f32,
     bars: bool,
-    drag: Option<timeline::ClipDrag>,
+    drag: Option<timeline::Drag>,
+    track_clipboard: Option<TrackClipboard>,
     editors: editors::Editors,
     page: Page,
     selected_section: Option<Frame>,
@@ -60,6 +61,18 @@ enum Dock {
     Pitch,
     Plugins,
     Clip,
+}
+
+struct TrackClipboard {
+    project: Uuid,
+    token: Uuid,
+    track: Track,
+}
+
+impl TrackClipboard {
+    fn marker(&self) -> String {
+        format!("OpenLab track {}", self.token)
+    }
 }
 
 struct Take {
@@ -146,6 +159,9 @@ enum Action {
     Export,
     AddTrack(TrackKind),
     DeleteTrack(Uuid),
+    CopyTrack(Uuid),
+    PasteTrack,
+    ReorderTrack(Uuid, usize),
     Undo,
     Redo,
     MidiImport,
@@ -171,6 +187,7 @@ impl Studio {
             zoom: 48.0,
             bars: true,
             drag: None,
+            track_clipboard: None,
             editors: editors::Editors::default(),
             page: Page::Arrange,
             selected_section: None,
@@ -237,7 +254,12 @@ impl Studio {
         self.error = true;
     }
 
-    fn execute(&mut self, action: Action, frame: &eframe::Frame) -> Result<()> {
+    fn execute(
+        &mut self,
+        action: Action,
+        frame: &eframe::Frame,
+        ctx: &egui::Context,
+    ) -> Result<()> {
         if matches!(action, Action::Stop) {
             self.drum_preview = None;
             match &self.job {
@@ -274,6 +296,9 @@ impl Studio {
                     | Action::Redo
                     | Action::AddTrack(_)
                     | Action::DeleteTrack(_)
+                    | Action::CopyTrack(_)
+                    | Action::PasteTrack
+                    | Action::ReorderTrack(..)
                     | Action::Drum(
                         crate::drums::Command::Preview { .. } | crate::drums::Command::Seek(_)
                     )
@@ -671,6 +696,44 @@ impl Studio {
                     .filter(|id| tracks.iter().any(|track| track.id == *id));
                 self.drag = None;
                 self.set_status(if undo { "Edit undone" } else { "Edit redone" });
+            }
+            Action::CopyTrack(id) => {
+                let project = self.project.as_ref().context("Project is closed")?;
+                let track = project
+                    .session()
+                    .tracks
+                    .iter()
+                    .find(|track| track.id == id)
+                    .context("Track is missing")?
+                    .clone();
+                let copy = TrackClipboard {
+                    project: project.session().id,
+                    token: Uuid::new_v4(),
+                    track,
+                };
+                ctx.copy_text(copy.marker());
+                self.track_clipboard = Some(copy);
+                self.set_status("Track copied");
+            }
+            Action::PasteTrack => {
+                let project = self.project.as_mut().context("Project is closed")?;
+                let stored = self
+                    .track_clipboard
+                    .as_ref()
+                    .filter(|copy| copy.project == project.session().id)
+                    .context("Copy a track in this project first")?;
+                let new_id = project.edit(|session| {
+                    Ok(session.paste_track(stored.track.clone(), self.selected_track))
+                })?;
+                self.selected_track = Some(new_id);
+                self.selected_clip = None;
+                self.drag = None;
+                self.set_status("Track pasted");
+            }
+            Action::ReorderTrack(id, slot) => {
+                let project = self.project.as_mut().context("Project is closed")?;
+                project.edit(|session| session.reorder_track(id, slot))?;
+                self.set_status("Track moved");
             }
             Action::DeleteTrack(id) => {
                 let project = self.project.as_mut().context("Project is closed")?;
@@ -1263,6 +1326,35 @@ impl eframe::App for Studio {
                 action = Some(Action::DeleteTrack(track));
             }
         }
+        if action.is_none()
+            && !editing_text
+            && !editing_blocked
+            && self.drag.is_none()
+            && matches!(self.page, Page::Arrange | Page::Console)
+            && self
+                .selected_track
+                .is_none_or(|track| !self.editors.drum_roll.is_open_for(track))
+            && let Some(project) = &self.project
+        {
+            let copy_target = self.selected_track.filter(|_| self.selected_clip.is_none());
+            let marker = self
+                .track_clipboard
+                .as_ref()
+                .filter(|copy| copy.project == project.session().id)
+                .map(TrackClipboard::marker);
+            action = ctx.input_mut(|input| {
+                let event = input.events.iter().position(|event| match event {
+                    egui::Event::Copy => copy_target.is_some(),
+                    egui::Event::Paste(text) => marker.as_ref() == Some(text),
+                    _ => false,
+                })?;
+                match input.events.remove(event) {
+                    egui::Event::Copy => copy_target.map(Action::CopyTrack),
+                    egui::Event::Paste(_) => Some(Action::PasteTrack),
+                    _ => None,
+                }
+            });
+        }
         if !ctx.wants_keyboard_input()
             && self.project.is_some()
             && ctx.input(|input| input.key_pressed(egui::Key::Space))
@@ -1431,6 +1523,30 @@ impl eframe::App for Studio {
                                         action = Some(Action::AddTrack(kind));
                                         ui.close();
                                     }
+                                }
+                            });
+                        });
+                        ui.add_enabled_ui(!editing_blocked, |ui| {
+                            ui.menu_button("Track", |ui| {
+                                let tracks = &project.session().tracks;
+                                if let Some((index, track)) = tracks.iter().enumerate().find(|(_, track)| Some(track.id) == self.selected_track) {
+                                    if ui.button("Copy track").clicked() {
+                                        action = Some(Action::CopyTrack(track.id));
+                                        ui.close();
+                                    }
+                                    if ui.add_enabled(index > 0, egui::Button::new("Move track up")).clicked() {
+                                        action = Some(Action::ReorderTrack(track.id, index - 1));
+                                        ui.close();
+                                    }
+                                    if ui.add_enabled(index + 1 < tracks.len(), egui::Button::new("Move track down")).clicked() {
+                                        action = Some(Action::ReorderTrack(track.id, index + 2));
+                                        ui.close();
+                                    }
+                                }
+                                let has_copy = self.track_clipboard.as_ref().is_some_and(|copy| copy.project == project.session().id);
+                                if ui.add_enabled(has_copy, egui::Button::new("Paste track")).clicked() {
+                                    action = Some(Action::PasteTrack);
+                                    ui.close();
                                 }
                             });
                         });
@@ -1825,7 +1941,7 @@ impl eframe::App for Studio {
             }
         }
         if let Some(action) = action
-            && let Err(error) = self.execute(action, frame)
+            && let Err(error) = self.execute(action, frame, ctx)
         {
             self.fail(error);
         }

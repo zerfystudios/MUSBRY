@@ -19,14 +19,25 @@ pub struct View<'a> {
     pub record_mutes: Option<&'a mut HashSet<Uuid>>,
     pub selected_track: &'a mut Option<Uuid>,
     pub selected_clip: &'a mut Option<Uuid>,
-    pub drag: &'a mut Option<ClipDrag>,
+    pub drag: &'a mut Option<Drag>,
     pub waveforms: &'a mut crate::waveforms::Waveforms,
     pub colors: crate::design::Colors,
 }
 
-pub struct ClipDrag {
-    id: Uuid,
-    origin_x: f32,
+#[derive(Clone, Copy)]
+pub enum Drag {
+    MoveClip { id: Uuid, origin_x: f32 },
+    Paint { id: Uuid },
+    ReorderTrack(Uuid),
+}
+
+impl Drag {
+    fn clip(self) -> Option<Uuid> {
+        match self {
+            Self::MoveClip { id, .. } | Self::Paint { id } => Some(id),
+            Self::ReorderTrack(_) => None,
+        }
+    }
 }
 
 enum Edit {
@@ -40,6 +51,8 @@ enum Edit {
     Trim(Uuid, Frame, bool),
     Fade(Uuid, Frame, bool),
     Duplicate(Uuid),
+    Paint(Uuid, Frame),
+    ReorderTrack(Uuid, usize),
     Take(Uuid, Uuid),
     KeepTake(Uuid, Uuid),
     Remove(Uuid),
@@ -255,6 +268,18 @@ pub fn inspector(
                 let inside = state.cursor > clip.start && state.cursor < clip.start + length;
                 let editable = !state.busy && track.frozen.is_none();
                 ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            editable && clip.audible(),
+                            egui::Button::new("Paint repeats").selected(editors.paint_repeats),
+                        )
+                        .on_hover_text(
+                            "Right-drag a clip to place consecutive copies at its exact length",
+                        )
+                        .clicked()
+                    {
+                        editors.paint_repeats = !editors.paint_repeats;
+                    }
                     ui.label(format!(
                         "{} · starts {}",
                         asset.name,
@@ -526,12 +551,15 @@ fn draw_grid(
     if state.busy || ui.input(|input| input.key_pressed(egui::Key::Escape)) {
         *state.drag = None;
     }
-    let mut clip_preview = None;
+    let mut clip_previews = Vec::new();
+    let mut track_preview = None;
     for (index, track) in session.tracks.iter().enumerate() {
         let y = lane_top + ROW * index as f32;
         let row = Rect::from_min_size(egui::pos2(area.left(), y), egui::vec2(area.width(), ROW));
-        let active_drag = state.drag.as_ref().map(|drag| drag.id);
-        if !row.intersects(visible) && !track.clips.iter().any(|clip| Some(clip.id) == active_drag)
+        let active_drag = state.drag.and_then(Drag::clip);
+        if !row.intersects(visible)
+            && !track.clips.iter().any(|clip| Some(clip.id) == active_drag)
+            && !matches!(state.drag, Some(Drag::ReorderTrack(id)) if *id == track.id)
         {
             continue;
         }
@@ -571,18 +599,40 @@ fn draw_grid(
             egui::Sense::click(),
         );
         let title = Rect::from_min_size(header.min + egui::vec2(33., 5.), egui::vec2(123., 26.));
-        let title_clicked = ui
-            .put(
-                title,
-                egui::Button::new(RichText::new(&track.name).strong())
-                    .truncate()
-                    .frame(false),
-            )
-            .on_hover_text(format!("{} · {kind}", track.name))
-            .clicked();
-        if (title_clicked || row_select.clicked()) && !state.busy {
+        let title = ui
+            .add_enabled_ui(!state.busy, |ui| {
+                ui.put(
+                    title,
+                    egui::Button::new(RichText::new(&track.name).strong())
+                        .truncate()
+                        .frame(false)
+                        .sense(egui::Sense::click_and_drag()),
+                )
+            })
+            .inner
+            .on_hover_text(format!("{} · {kind} · Drag to reorder", track.name));
+        let dragging = title.drag_started_by(egui::PointerButton::Primary);
+        if (title.clicked() || row_select.clicked() || dragging) && !state.busy {
             *state.selected_track = Some(track.id);
             *state.selected_clip = None;
+        }
+        if dragging && !state.busy {
+            *state.drag = Some(Drag::ReorderTrack(track.id));
+        }
+        if matches!(state.drag, Some(Drag::ReorderTrack(id)) if *id == track.id) {
+            let slot = title
+                .interact_pointer_pos()
+                .or_else(|| ui.input(|input| input.pointer.interact_pos()))
+                .filter(|pos| viewport.contains(*pos))
+                .map(|pos| ((pos.y - lane_top) / ROW).round().clamp(0., rows) as usize);
+            if title.drag_stopped_by(egui::PointerButton::Primary) {
+                *state.drag = None;
+                if let Some(slot) = slot {
+                    edit = Some(Edit::ReorderTrack(track.id, slot));
+                }
+            } else if let Some(slot) = slot {
+                track_preview = Some(lane_top + ROW * slot as f32);
+            }
         }
         let record_muted = state
             .record_mutes
@@ -698,12 +748,44 @@ fn draw_grid(
                 *state.selected_track = Some(track.id);
             }
             if started && let Some(press) = ui.input(|input| input.pointer.press_origin()) {
-                *state.drag = Some(ClipDrag {
+                *state.drag = Some(Drag::MoveClip {
                     id: clip.id,
                     origin_x: press.x - start,
                 });
             }
-            if let Some(drag) = state.drag.as_ref().filter(|drag| drag.id == clip.id) {
+            if editors.paint_repeats
+                && !state.busy
+                && track.accepts_audio()
+                && clip.audible()
+                && response.drag_started_by(egui::PointerButton::Secondary)
+            {
+                *state.drag = Some(Drag::Paint { id: clip.id });
+                *state.selected_clip = Some(clip.id);
+                *state.selected_track = Some(track.id);
+            }
+            if matches!(state.drag, Some(Drag::Paint { id }) if *id == clip.id) {
+                let through = response
+                    .interact_pointer_pos()
+                    .or_else(|| ui.input(|input| input.pointer.interact_pos()))
+                    .filter(|pos| visible.contains(*pos) && (y..y + ROW).contains(&pos.y))
+                    .map(|pos| frame_of(pos.x));
+                if response.drag_stopped_by(egui::PointerButton::Secondary) {
+                    *state.drag = None;
+                    if let Some(frame) = through {
+                        edit = Some(Edit::Paint(clip.id, frame));
+                    }
+                } else if let Some(frame) = through {
+                    for at in session.repeat_positions(track, clip, frame) {
+                        let rect = clip_rect(at, length, y);
+                        if rect.intersects(visible) {
+                            clip_previews.push((rect, ink, asset.name.as_str()));
+                        }
+                    }
+                }
+            }
+            if let Some(Drag::MoveClip { id, origin_x }) = *state.drag
+                && id == clip.id
+            {
                 let dropped = response.drag_stopped_by(egui::PointerButton::Primary);
                 let target = response
                     .interact_pointer_pos()
@@ -715,7 +797,7 @@ fn draw_grid(
                             .tracks
                             .get(row)
                             .filter(|track| track.accepts_audio())?;
-                        let dx = f64::from(pos.x - start - drag.origin_x) / points_per_frame;
+                        let dx = f64::from(pos.x - start - origin_x) / points_per_frame;
                         let at = (clip.start as f64 + dx)
                             .round()
                             .clamp(0., (MAX_TIMELINE_FRAMES - length) as f64)
@@ -731,8 +813,11 @@ fn draw_grid(
                     }
                 } else if let Some((row, _, at)) = target {
                     let preview = clip_rect(at, length, lane_top + ROW * row as f32);
-                    clip_preview =
-                        Some((preview, crate::design::lane_ink(row), asset.name.as_str()));
+                    clip_previews.push((
+                        preview,
+                        crate::design::lane_ink(row),
+                        asset.name.as_str(),
+                    ));
                 }
             }
             let selected = Some(clip.id) == *state.selected_clip;
@@ -856,7 +941,7 @@ fn draw_grid(
             }
         }
     }
-    if let Some((rect, ink, name)) = clip_preview {
+    for (rect, ink, name) in clip_previews {
         painter.rect_filled(rect, 4, ink.gamma_multiply(0.62));
         painter.rect_stroke(rect, 4, Stroke::new(1_f32, ink), egui::StrokeKind::Inside);
         if rect.width() > 18. {
@@ -869,7 +954,14 @@ fn draw_grid(
             );
         }
     }
-    if !ui.input(|input| input.pointer.primary_down()) {
+    if let Some(y) = track_preview {
+        whole.hline(
+            pinned_left..=visible.right(),
+            y,
+            Stroke::new(2_f32, colors.accent),
+        );
+    }
+    if !ui.input(|input| input.pointer.any_down()) {
         *state.drag = None;
     }
     let cursor = *state.cursor;
@@ -1048,6 +1140,8 @@ fn apply(project: &mut Project, edit: Edit, selected_clip: &mut Option<Uuid>) ->
                 }
             }
             Edit::Remove(id) => session.remove_clip(id)?,
+            Edit::Paint(id, through) => session.paint_repeats(id, through)?,
+            Edit::ReorderTrack(id, slot) => session.reorder_track(id, slot)?,
             Edit::Take(track, clip) => {
                 session.select_take(track, clip)?;
                 return Ok(Some(clip));

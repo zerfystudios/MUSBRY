@@ -105,11 +105,16 @@ pub fn show(
             });
             ui.separator();
             ui.add_enabled_ui(!busy, |ui| {
+                let view = GridView {
+                    rate,
+                    playhead,
+                    width: ui.available_width(),
+                };
                 egui::ScrollArea::both()
                     .max_height(360.)
                     .auto_shrink([true, true])
                     .show(ui, |ui| {
-                        step_grid(ui, track, &channels, rate, state, playhead, &mut edit);
+                        step_grid(ui, track, &channels, view, state, &mut edit);
                     });
             });
         });
@@ -309,36 +314,62 @@ pub fn show(
     Ok(command)
 }
 
+struct GridView {
+    rate: u32,
+    playhead: Option<Frame>,
+    width: f32,
+}
+
 fn step_grid(
     ui: &mut egui::Ui,
     track: &Track,
     channels: &[DrumChannel],
-    rate: u32,
+    view: GridView,
     state: &mut Editors,
-    playhead: Option<Frame>,
     edit: &mut Option<Edit>,
 ) {
+    let GridView {
+        rate,
+        playhead,
+        width,
+    } = view;
     let step = Frame::from(rate) * 60 / (Frame::from(state.bpm) * 4);
     let begin = Frame::from(state.bar - 1) * step * 16;
-    let mut cells = [[None; 16]; 128];
-    for (index, note) in track.notes.iter().enumerate() {
-        if (begin..begin + step * 16).contains(&note.start) {
-            cells[usize::from(note.key)][((note.start - begin) / step) as usize]
-                .get_or_insert(index);
-        }
-    }
     let channel_size = [130., 26.];
     let roll_size = [43., 26.];
-    let step_size = [24., 26.];
+    let step_size = [22., 26.];
+    let gap = 4.;
+    let header = channel_size[0] + roll_size[0] + 2. * gap;
+    let bar_width = (step_size[0] + gap) * 16.;
+    let remaining = ((MAX_TIMELINE_FRAMES - begin) / (step * 16)).max(1) as usize;
+    let bars = (((width - header + gap) / bar_width).floor() as usize).clamp(1, remaining.min(16));
+    let columns = bars * 16;
+    let end = begin + step * columns as Frame;
+    let mut cells = vec![None; 128 * columns];
+    for (index, note) in track.notes.iter().enumerate() {
+        if (begin..end).contains(&note.start) {
+            let column = ((note.start - begin) / step) as usize;
+            cells[usize::from(note.key) * columns + column].get_or_insert(index);
+        }
+    }
     let beat = playhead
-        .filter(|&frame| (begin..begin + step * 16).contains(&frame))
+        .filter(|&frame| (begin..end).contains(&frame))
         .map(|frame| ((frame - begin) / step) as usize);
-    ui.spacing_mut().item_spacing = Vec2::new(4., 4.);
+    ui.spacing_mut().item_spacing = Vec2::splat(gap);
+    ui.horizontal(|ui| {
+        ui.add_space(header - gap);
+        for bar in 0..bars {
+            ui.add_sized(
+                [bar_width - gap, 18.],
+                egui::Label::new(RichText::new(format!("Bar {}", state.bar + bar as u32)).small()),
+            );
+        }
+    });
     ui.horizontal(|ui| {
         ui.add_sized(channel_size, egui::Label::new("Sound"));
         ui.add_sized(roll_size, egui::Label::new("Roll"));
-        for column in 0..16 {
-            let text = RichText::new(format!("{:02}", column + 1))
+        for column in 0..columns {
+            let text = RichText::new(format!("{:02}", column % 16 + 1))
                 .monospace()
                 .small();
             let text = if beat == Some(column) {
@@ -376,7 +407,8 @@ fn step_grid(
                 {
                     state.drum_roll.open(track.id, channel.key, state.bar);
                 }
-                for (column, &cell) in cells[usize::from(channel.key)].iter().enumerate() {
+                let row = &cells[usize::from(channel.key) * columns..][..columns];
+                for (column, &cell) in row.iter().enumerate() {
                     let start = begin + column as Frame * step;
                     let active = cell.is_some();
                     let fill = if active && channel.muted {
@@ -392,7 +424,13 @@ fn step_grid(
                     if beat == Some(column) {
                         button = button.stroke(Stroke::new(1_f32, PURPLE));
                     }
-                    let name = format!("{} step {}", channel.name, column + 1);
+                    let bar = state.bar + (column / 16) as u32;
+                    let number = column % 16 + 1;
+                    let name = if bar == 1 {
+                        format!("{} step {number}", channel.name)
+                    } else {
+                        format!("{} bar {bar} step {number}", channel.name)
+                    };
                     let response = ui.add_sized(step_size, button);
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name)

@@ -20,7 +20,7 @@ Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-dr
 
 ## Arrangement editing
 
-Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-arrangement-edits.ps1` on Windows. It checks cross-track dragging, invalid drops, track deletion, and the Undo and Redo shortcuts against the saved project.
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-arrangement-edits.ps1` on Windows. It checks cross-track dragging, invalid drops, track deletion, and the Undo and Redo shortcuts against the saved project. Pass `-TrackTools` to also exercise track copy/paste, header reordering, painted repeats, and placing a step in a bar revealed by widening the drum rack.
 
 ## Live transport
 

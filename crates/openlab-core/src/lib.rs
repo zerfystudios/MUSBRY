@@ -541,6 +541,118 @@ impl Session {
         Ok(())
     }
 
+    /// Insert a copy below the selected track, sharing immutable project media.
+    pub fn paste_track(&mut self, mut track: Track, below: Option<Uuid>) -> Uuid {
+        let slot = below
+            .and_then(|id| self.tracks.iter().position(|track| track.id == id))
+            .map_or(self.tracks.len(), |index| index + 1);
+        track.id = Uuid::new_v4();
+        let stem: String = track.name.chars().take(155).collect();
+        track.name = format!("{} copy", stem.trim_end());
+        track.output = track
+            .output
+            .filter(|id| self.tracks.iter().any(|bus| bus.id == *id));
+        let mut groups = BTreeMap::new();
+        for clip in &mut track.clips {
+            clip.id = Uuid::new_v4();
+            if let Some(take) = &mut clip.take {
+                take.group = *groups.entry(take.group).or_insert_with(Uuid::new_v4);
+            }
+        }
+        let id = track.id;
+        self.tracks.insert(slot, track);
+        id
+    }
+
+    /// Move a track to a gap between rows without changing its routing or timeline positions.
+    pub fn reorder_track(&mut self, id: Uuid, slot: usize) -> Result<()> {
+        ensure!(
+            slot <= self.tracks.len(),
+            "Invalid destination track position"
+        );
+        let source = self
+            .tracks
+            .iter()
+            .position(|track| track.id == id)
+            .context("Track is missing")?;
+        let destination = slot - usize::from(slot > source);
+        if source != destination {
+            let track = self.tracks.remove(source);
+            self.tracks.insert(destination, track);
+        }
+        Ok(())
+    }
+
+    /// Find consecutive repeat positions, using the edited clip length as the interval.
+    pub fn repeat_positions(&self, track: &Track, source: &Clip, through: Frame) -> Vec<Frame> {
+        if !track.accepts_audio() || !source.audible() {
+            return Vec::new();
+        }
+        let length = source.frames(&self.assets[&source.asset]);
+        let steps = (through
+            .min(MAX_TIMELINE_FRAMES - length)
+            .saturating_sub(source.start)
+            / length)
+            .min(512);
+        let first = source.start + length;
+        let mut available = steps as usize;
+        let mut filled = [false; 512];
+        for clip in track.clips.iter().filter(|clip| clip.audible()) {
+            let clip_end = clip.start + clip.frames(&self.assets[&clip.asset]);
+            if clip_end <= first {
+                continue;
+            }
+            let slot = (clip.start.saturating_sub(first) / length) as usize;
+            if slot >= available {
+                continue;
+            }
+            let at = first + slot as Frame * length;
+            if clip.start == at
+                && clip.asset == source.asset
+                && clip.source_start == source.source_start
+                && clip_end == at + length
+                && clip.fade_in == source.fade_in
+                && clip.fade_out == source.fade_out
+                && clip.processed == source.processed
+            {
+                filled[slot] = true;
+            } else {
+                available = slot;
+            }
+        }
+        filled[..available]
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &filled)| (!filled).then_some(first + slot as Frame * length))
+            .collect()
+    }
+
+    pub fn paint_repeats(&mut self, id: Uuid, through: Frame) -> Result<()> {
+        let (index, track, clip) = self
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(index, track)| {
+                track
+                    .clips
+                    .iter()
+                    .find(|clip| clip.id == id)
+                    .map(|clip| (index, track, clip))
+            })
+            .context("Clip is missing")?;
+        let positions = self.repeat_positions(track, clip, through);
+        let source = clip.clone();
+        self.tracks[index]
+            .clips
+            .extend(positions.into_iter().map(|start| Clip {
+                id: Uuid::new_v4(),
+                start,
+                take: None,
+                ..source.clone()
+            }));
+        Ok(())
+    }
+
     pub fn remove_track(&mut self, id: Uuid) -> Result<()> {
         let index = self
             .tracks

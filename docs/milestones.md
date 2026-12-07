@@ -36,6 +36,7 @@
 - [x] Add schema 2 migration and non-destructive split, playhead trim, duplicate, fades, and source retention.
 - [x] Add durable edit transactions and session undo/redo.
 - [x] Delete selected tracks from the keyboard and move clips between unfrozen audio tracks with undo and redo.
+- [x] Copy and paste tracks within a project, reorder track headers, and paint frame-aligned clip repeats as undoable edits.
 - [x] Add alternate takes, track mute/solo/pan, nested bus outputs, interpolated gain automation and pre-fader freeze/unfreeze.
 - [x] Add frame-based notes, Standard MIDI File import and export, and rendered MIDI.
 - [x] Display audio overviews at the clip source offset, add a dedicated track console, and meter real device input and output.
@@ -49,6 +50,7 @@
 - [x] Add a polyphonic synth, procedural drum voices and a piano grid.
 - [x] Add a 16-step drum rack with expandable stock and project-owned WAV channels, a sampler inspector, preview, and live and offline playback.
 - [x] Add per-channel drum piano rolls with pitched notes, gated lengths, a velocity lane, selection, snapping and project undo.
+- [x] Reveal additional sequencer bars when the rack is resized horizontally.
 - [x] Validate isolated stereo WAV processing with real VST3 and CLAP effects and rerun all 30 module scans.
 - [x] Import Windows x64 VST3/CLAP modules from the native browser and print compatible effects to a reversible clip render.
 - [x] Add original stock chains and expose the rack from the track header and dock.

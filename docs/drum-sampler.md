@@ -1,6 +1,6 @@
 # Drum rack and sampler
 
-Add a **Drum track** to open its 16-step rack. Select a bar and click steps to place or remove triggers. Right-click a lit step to edit velocity. Open the rack again from **Clip controls → Drum sequencer**. The main transport plays the pattern where its steps sit in the arrangement.
+Add a **Drum track** to open its 16-step rack. Select the first bar and click steps to place or remove triggers. Drag the rack’s right edge wider to reveal additional complete 16-step bars in the same pattern. Window resizing changes the visible range and keeps the saved steps. Right-click a lit step to edit velocity. Open the rack again from **Clip controls → Drum sequencer**. The main transport plays the pattern where its steps sit in the arrangement.
 
 | Control | What it does |
 | --- | --- |

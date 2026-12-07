@@ -6,6 +6,10 @@ The Windows studio uses the supplied screenshots as a workflow reference. OpenLa
 
 The transport and clock sit above a full-width arrangement. The track column stays fixed horizontally while clips scroll. Track gain, pan, mute, solo and FX are available beside their lanes. The ruler can show 4/4 bars or elapsed time. Changing the grid BPM changes ruler spacing and the MIDI editor grid. It leaves existing sample-frame positions intact. The drop target accepts WAV and Standard MIDI files.
 
+Select a track header and use Ctrl+C and Ctrl+V to paste a copy below the selected track in the current project. The copy retains timing, track settings, effects and source media. Drag track names to reorder rows, or use the **Track** menu. Project undo covers pasting and reordering.
+
+Select an audio clip, open **Clip controls**, and enable **Paint repeats**. Right-drag along the same lane. OpenLab previews consecutive copies at the clip’s exact edited length. Repeats keep trims, fades and rendered pitch edits. A stroke skips an identical repeat and stops at other audio. One stroke creates one undo step.
+
 The lower strip opens the FX rack, vocal tools, plugin browser and clip inspector. It also switches between Arrangement, Mix console and Songbook. Mastering is nearby in the transport row.
 
 ![OpenTune in the full-width vocal panel](images/arrangement-opentune.png)
