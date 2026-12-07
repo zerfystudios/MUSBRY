@@ -122,7 +122,7 @@ try {
     } finally { $writer.Dispose() }
     Press 'Import WAV'
     Choose-File 'Import WAV' $tone
-    $null = Wait-Node -Window OpenLab -Name 'WAV imported'
+    $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
     Press 'MIDI'
     Press 'Extract melody from clip'
     $null = Wait-Node -Window OpenLab -Name 'Melody extracted' -Prefix

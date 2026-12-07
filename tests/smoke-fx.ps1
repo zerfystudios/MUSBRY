@@ -90,7 +90,7 @@ try {
     } finally { $writer.Dispose() }
     Press 'Import WAV'
     Choose-File 'Import WAV' $source
-    $null = Wait-Node -Window OpenLab -Name 'WAV imported'
+    $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
     Press 'Export WAV'
     $dry=Join-Path $dir 'Dry.wav'
     Choose-File 'Export stereo WAV' $dry

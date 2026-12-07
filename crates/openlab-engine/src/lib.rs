@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod analysis;
+mod music;
 pub use analysis::{MixMetrics, analyze_reference, analyze_timeline};
+pub use music::{AudioIdentity, TempoEstimate, TrackKeyEstimate, analyze_audio_identity};
 mod capture;
 mod drums;
 pub use drums::stock_drum_waveform;

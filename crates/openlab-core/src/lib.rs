@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;
+pub const DEFAULT_BPM: u32 = 120;
 pub const NOTE_RELEASE_MS: u64 = 60;
 // Leave header room in a classic RIFF file containing two float32 channels.
 pub const MAX_TIMELINE_FRAMES: Frame = (u32::MAX as Frame - 128) / 8;
@@ -27,10 +28,46 @@ pub struct Session {
     pub revision: u64,
     pub name: String,
     pub sample_rate: u32,
+    #[serde(default = "default_bpm")]
+    pub tempo_bpm: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<MusicalKey>,
+    #[serde(default)]
+    pub first_wav_import_done: bool,
     pub assets: BTreeMap<Uuid, Asset>,
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub sections: Vec<SongSection>,
+}
+
+fn default_bpm() -> u32 {
+    DEFAULT_BPM
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyMode {
+    Major,
+    Minor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MusicalKey {
+    pub root: u8,
+    pub mode: KeyMode,
+}
+
+impl MusicalKey {
+    pub fn label(self) -> String {
+        const NOTES: [&str; 12] = [
+            "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+        ];
+        let mode = match self.mode {
+            KeyMode::Major => "major",
+            KeyMode::Minor => "minor",
+        };
+        format!("{} {mode}", NOTES[usize::from(self.root % 12)])
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,6 +198,9 @@ impl Session {
             revision: 0,
             name,
             sample_rate,
+            tempo_bpm: DEFAULT_BPM,
+            key: None,
+            first_wav_import_done: false,
             assets: BTreeMap::new(),
             tracks: Vec::new(),
             sections: Vec::new(),
@@ -178,6 +218,14 @@ impl Session {
         ensure!(
             (8_000..=192_000).contains(&self.sample_rate),
             "Invalid project sample rate"
+        );
+        ensure!(
+            (40..=240).contains(&self.tempo_bpm),
+            "Project BPM is out of range"
+        );
+        ensure!(
+            self.key.is_none_or(|key| key.root < 12),
+            "Invalid project key"
         );
         valid_name(&self.name)?;
         ensure!(self.sections.len() <= 256, "At most 256 song sections");
@@ -328,7 +376,8 @@ impl Session {
     }
 
     pub fn upgrade(&mut self) -> Result<()> {
-        if matches!(self.schema_version, 1..=6) {
+        if matches!(self.schema_version, 1..=7) {
+            self.first_wav_import_done |= !self.assets.is_empty();
             self.schema_version = SCHEMA_VERSION;
         }
         self.validate()

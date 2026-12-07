@@ -155,17 +155,24 @@ pub fn export(session: &Session, path: &Path) -> Result<()> {
         Format::Parallel,
         Timing::Metrical(u15::new(PPQ)),
     ));
-    smf.tracks.push(vec![
-        event(
+    let tempo = (60_000_000 + session.tempo_bpm / 2) / session.tempo_bpm;
+    let mut conductor = vec![event(
+        0,
+        TrackEventKind::Meta(MetaMessage::Tempo(u24::new(tempo))),
+    )];
+    if let Some(key) = session.key {
+        const SIGNATURE: [i8; 12] = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5];
+        let minor = key.mode == openlab_core::KeyMode::Minor;
+        let major_root = (usize::from(key.root) + 3 * usize::from(minor)) % 12;
+        conductor.push(event(
             0,
-            TrackEventKind::Meta(MetaMessage::Tempo(u24::new(US_PER_BEAT))),
-        ),
-        event(0, TrackEventKind::Meta(MetaMessage::EndOfTrack)),
-    ]);
-    let frame_to_tick = |frame: Frame| {
-        (frame * u64::from(PPQ) * 2 + u64::from(session.sample_rate) / 2)
-            / u64::from(session.sample_rate)
-    };
+            TrackEventKind::Meta(MetaMessage::KeySignature(SIGNATURE[major_root], minor)),
+        ));
+    }
+    conductor.push(event(0, TrackEventKind::Meta(MetaMessage::EndOfTrack)));
+    smf.tracks.push(conductor);
+    let divisor = u64::from(session.sample_rate) * u64::from(tempo);
+    let frame_to_tick = |frame: Frame| (frame * u64::from(PPQ) * 1_000_000 + divisor / 2) / divisor;
     for track in session
         .tracks
         .iter()
@@ -311,6 +318,11 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let path = temp.path().join("Example.mid");
         let mut session = Session::new("MIDI".into(), 48_000).unwrap();
+        session.tempo_bpm = 137;
+        session.key = Some(openlab_core::MusicalKey {
+            root: 4,
+            mode: openlab_core::KeyMode::Minor,
+        });
         let mut track = Track::new("Keys".into());
         track.kind = TrackKind::Synth;
         track.notes.push(Note {
@@ -323,6 +335,16 @@ mod tests {
         session.tracks.push(track);
         export(&session, &path).unwrap();
         assert!(export(&session, &path).is_err());
+        let bytes = std::fs::read(&path).unwrap();
+        let midi = Smf::parse(&bytes).unwrap();
+        assert_eq!(
+            midi.tracks[0][0].kind,
+            TrackEventKind::Meta(MetaMessage::Tempo(u24::new(437_956)))
+        );
+        assert_eq!(
+            midi.tracks[0][1].kind,
+            TrackEventKind::Meta(MetaMessage::KeySignature(1, true))
+        );
         let round_trip = import(&path, 48_000, 0).unwrap();
         let note = round_trip[0].notes[0];
         assert_eq!((note.key, note.velocity), (72, 105));

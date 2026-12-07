@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke};
-use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Track, TrackKind, Uuid};
+use openlab_core::{Frame, KeyMode, MAX_TIMELINE_FRAMES, MusicalKey, Track, TrackKind, Uuid};
 use openlab_engine::{
     CaptureOptions, ExportReport, Input, LivePlayback, Operation, default_format, export_wav,
 };
@@ -90,6 +90,12 @@ struct DrumImport {
     name: String,
 }
 
+enum ImportAnalysis {
+    Skipped,
+    Estimated(openlab_engine::AudioIdentity),
+    Unavailable(String),
+}
+
 enum Measurement {
     Mix(u64),
     Reference(workspaces::ReferenceFile),
@@ -112,7 +118,7 @@ enum Job {
     Analysis(JoinHandle<Result<MixMetrics>>, Measurement, Arc<AtomicBool>),
     Record(Operation, Take, Option<LivePlayback>),
     Play(LivePlayback),
-    Import(JoinHandle<Result<()>>, Take),
+    Import(JoinHandle<Result<ImportAnalysis>>, Take),
     DrumImport(JoinHandle<Result<()>>, DrumImport),
     Export(JoinHandle<Result<ExportReport>>, PathBuf),
     MidiImport(JoinHandle<Result<Vec<Track>>>),
@@ -125,7 +131,8 @@ impl Job {
         match self {
             Self::Audition(op) | Self::Record(op, ..) => op.is_finished(),
             Self::Play(op) => op.is_finished(),
-            Self::Import(job, _) | Self::DrumImport(job, _) => job.is_finished(),
+            Self::Import(job, _) => job.is_finished(),
+            Self::DrumImport(job, _) => job.is_finished(),
             Self::Export(job, _) | Self::Freeze(job, _, _) => job.is_finished(),
             Self::Analysis(job, _, _) => job.is_finished(),
             Self::PitchScan(job, _) => job.is_finished(),
@@ -158,6 +165,7 @@ enum Action {
     Import,
     Export,
     AddTrack(TrackKind),
+    ProjectKey(Option<MusicalKey>),
     DeleteTrack(Uuid),
     CopyTrack(Uuid),
     PasteTrack,
@@ -295,6 +303,7 @@ impl Studio {
                     | Action::Undo
                     | Action::Redo
                     | Action::AddTrack(_)
+                    | Action::ProjectKey(_)
                     | Action::DeleteTrack(_)
                     | Action::CopyTrack(_)
                     | Action::PasteTrack
@@ -666,6 +675,17 @@ impl Studio {
                     self.open(&path)?;
                 }
             }
+            Action::ProjectKey(key) => {
+                let project = self.project.as_mut().context("Project is closed")?;
+                project.edit(|song| {
+                    song.key = key;
+                    Ok(())
+                })?;
+                self.set_status(key.map_or_else(
+                    || "Project key cleared".into(),
+                    |key| format!("Project key · {}", key.label()),
+                ));
+            }
             Action::Save => {
                 self.project
                     .as_mut()
@@ -988,9 +1008,19 @@ impl Studio {
             || "Audio".into(),
             |name| name.to_string_lossy().into_owned(),
         );
+        let analyze = !project.session().first_wav_import_done;
         let worker = thread::Builder::new()
             .name("openlab-import".into())
-            .spawn(move || target.import(&path))?;
+            .spawn(move || {
+                target.import(&path)?;
+                if !analyze {
+                    return Ok(ImportAnalysis::Skipped);
+                }
+                Ok(match openlab_engine::analyze_audio_identity(&target.path) {
+                    Ok(estimate) => ImportAnalysis::Estimated(estimate),
+                    Err(error) => ImportAnalysis::Unavailable(format!("{error:#}")),
+                })
+            })?;
         self.job = Some(Job::Import(
             worker,
             Take {
@@ -1000,7 +1030,11 @@ impl Studio {
                 name,
             },
         ));
-        self.set_status("Preparing WAV for the project");
+        self.set_status(if analyze {
+            "Importing WAV and estimating tempo and key"
+        } else {
+            "Preparing WAV for the project"
+        });
         Ok(())
     }
 
@@ -1028,15 +1062,22 @@ impl Studio {
     fn attach(&mut self, take: Take) -> Result<()> {
         let project = self.project.as_mut().context("Project is closed")?;
         let clip = project.attach(take.id, take.name, take.track, take.start)?;
+        self.select_attached(take.id, clip);
+        Ok(())
+    }
+
+    fn select_attached(&mut self, asset: Uuid, clip: Uuid) {
         self.selected_clip = Some(clip);
-        self.selected_track = project
+        self.selected_track = self
+            .project
+            .as_ref()
+            .expect("A clip can only have been attached to an open project")
             .session()
             .tracks
             .iter()
             .find(|track| track.clips.iter().any(|item| item.id == clip))
             .map(|track| track.id);
-        self.recovered.retain(|id| *id != take.id);
-        Ok(())
+        self.recovered.retain(|id| *id != asset);
     }
 
     fn complete(&mut self, job: Job) -> Result<()> {
@@ -1046,7 +1087,11 @@ impl Studio {
                     .join()
                     .map_err(|_| anyhow::anyhow!("Pitch analysis worker stopped"))??;
                 let count = analysis.regions.len();
-                let result = self.vocal.loaded(id, analysis);
+                let project_key = self
+                    .project
+                    .as_ref()
+                    .and_then(|project| project.session().key);
+                let result = self.vocal.loaded(id, analysis, project_key);
                 self.set_status(format!(
                     "Pitch analysis complete · {count} regions · {result}"
                 ));
@@ -1157,11 +1202,50 @@ impl Studio {
                 self.set_status("Drum sample loaded");
             }
             Job::Import(worker, take) => {
-                worker
+                let measured = worker
                     .join()
                     .map_err(|_| anyhow::anyhow!("Import worker panicked"))??;
-                self.attach(take)?;
-                self.set_status("WAV imported");
+                let (tempo, key, message) = match measured {
+                    ImportAnalysis::Skipped => (None, None, "WAV imported".into()),
+                    ImportAnalysis::Unavailable(error) => (
+                        None,
+                        None,
+                        format!("WAV imported · Analysis unavailable · {error}"),
+                    ),
+                    ImportAnalysis::Estimated(estimate) => {
+                        let mut result = vec!["WAV imported".to_owned()];
+                        if let Some(tempo) = estimate.tempo {
+                            result.push(format!(
+                                "{} BPM{}",
+                                tempo.bpm,
+                                if tempo.tentative { " (guess)" } else { "" }
+                            ));
+                        } else {
+                            result.push("Tempo unclear".into());
+                        }
+                        if let Some(key) = estimate.key {
+                            result.push(format!(
+                                "{}{}",
+                                key.key.label(),
+                                if key.tentative { " (guess)" } else { "" }
+                            ));
+                        } else {
+                            result.push("Key unclear".into());
+                        }
+                        (
+                            estimate.tempo.map(|tempo| tempo.bpm),
+                            estimate.key.map(|key| key.key),
+                            result.join(" · "),
+                        )
+                    }
+                };
+                let clip = self
+                    .project
+                    .as_mut()
+                    .context("Project closed")?
+                    .attach_import(take.id, take.name, take.start, tempo, key)?;
+                self.select_attached(take.id, clip);
+                self.set_status(message);
             }
             Job::Export(worker, path) => {
                 let report = worker
@@ -1263,6 +1347,13 @@ impl eframe::App for Studio {
         let recording = matches!(self.job, Some(Job::Record(..)));
         let editing_blocked = busy && !playing;
         let mix_blocked = editing_blocked && !recording;
+        let starting_bpm = self
+            .project
+            .as_ref()
+            .map(|project| project.session().tempo_bpm);
+        if let Some(bpm) = starting_bpm {
+            self.editors.bpm = bpm;
+        }
         let previous_revision = self
             .project
             .as_ref()
@@ -1471,12 +1562,33 @@ impl eframe::App for Studio {
                         if ui.selectable_label(self.bars, "Bars").clicked() {
                             self.bars = !self.bars;
                         }
-                        if self.bars {
-                            ui.add(egui::DragValue::new(&mut self.editors.bpm).range(40..=240).suffix(" BPM grid"))
-                                .on_hover_text("Ruler and MIDI editor grid tempo. Existing audio and notes keep their timing.");
+                        ui.add_enabled_ui(!editing_blocked, |ui| {
+                            let tempo = ui.add(egui::DragValue::new(&mut self.editors.bpm).range(40..=240).suffix(" BPM"))
+                                .on_hover_text("Project tempo. Audio and existing notes keep their timeline positions.");
+                            ui.ctx().accesskit_node_builder(tempo.id, |node| node.set_label("Project tempo"));
+                            let key = project.session().key;
+                            let key_menu = egui::ComboBox::from_id_salt("project_key")
+                                .width(76.).height(355.)
+                                .selected_text(key.map_or_else(|| "Key".into(), MusicalKey::label))
+                                .show_ui(ui, |ui| {
+                                    if ui.selectable_label(key.is_none(), "No project key").clicked() {
+                                        action = Some(Action::ProjectKey(None));
+                                        ui.close();
+                                    }
+                                    for mode in [KeyMode::Major, KeyMode::Minor] {
+                                        for root in 0..12 {
+                                            let choice = MusicalKey { root, mode };
+                                            if ui.selectable_label(key == Some(choice), choice.label()).clicked() {
+                                                action = Some(Action::ProjectKey(Some(choice)));
+                                                ui.close();
+                                            }
+                                        }
+                                    }
+                                }).response.on_hover_text("Project key");
+                            ui.ctx().accesskit_node_builder(key_menu.id, |node| node.set_label("Project key"));
+                        });
+                        if self.bars && left.width() > 235. {
                             ui.label(RichText::new("4 / 4").monospace().color(MUTED));
-                        } else {
-                            ui.label(RichText::new("Time ruler").color(MUTED));
                         }
                     });
                     ui.scope_builder(row(middle), |ui| {
@@ -1793,7 +1905,9 @@ impl eframe::App for Studio {
                                 }
                             }
                             Dock::Pitch => {
-                                if let Some(c) = self.vocal.ui(ui, clip, busy) {
+                                if let Some(c) =
+                                    self.vocal.ui(ui, clip, busy, project.session().key)
+                                {
                                     action = Some(Action::Vocal(c));
                                 }
                             }
@@ -1939,6 +2053,16 @@ impl eframe::App for Studio {
             if let Some(Job::Play(op)) = &self.job {
                 op.seek(seek_to);
             }
+        }
+        if let Some(original) = starting_bpm
+            && self.editors.bpm != original
+            && let Some(project) = &mut self.project
+            && let Err(error) = project.edit(|song| {
+                song.tempo_bpm = self.editors.bpm;
+                Ok(())
+            })
+        {
+            self.fail(error);
         }
         if let Some(action) = action
             && let Err(error) = self.execute(action, frame, ctx)

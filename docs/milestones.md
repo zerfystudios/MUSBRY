@@ -39,6 +39,7 @@
 - [x] Copy and paste tracks within a project, reorder track headers, and paint frame-aligned clip repeats as undoable edits.
 - [x] Add alternate takes, track mute/solo/pan, nested bus outputs, interpolated gain automation and pre-fader freeze/unfreeze.
 - [x] Add frame-based notes, Standard MIDI File import and export, and rendered MIDI.
+- [x] Estimate project BPM and key on first WAV import. Save both settings and use them in the transport, editing grids, MIDI export and OpenTune.
 - [x] Display audio overviews at the clip source offset, add a dedicated track console, and meter real device input and output.
 - [x] Seek and edit clips, MIDI, stock effects and mixer controls during playback. Play backing tracks during capture with per-take mute overrides.
 - [ ] Add take-lane comping, region selection, crossfades, finer editing gestures, sends, sidechain, per-track meters and additional automation targets.

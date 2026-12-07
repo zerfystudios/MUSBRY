@@ -88,7 +88,7 @@ try {
     $null = Wait-Node -Window OpenLab -Name 'Project created'
     Press 'Import WAV'
     Choose-File 'Import WAV' $source
-    $null = Wait-Node -Window OpenLab -Name 'WAV imported'
+    $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
     Press 'Add track'
     Press 'Audio track'
     $null = Wait-Node -Window OpenLab -Name 'Audio 2'

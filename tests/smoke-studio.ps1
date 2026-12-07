@@ -31,7 +31,7 @@ try {
     if (@($captured).Count -ne 1) { throw 'Expected one managed recording WAV' }
     Press -Name 'Import WAV'
     Choose-File -Window 'Import WAV' -Path $captured.FullName
-    $null = Wait-Node -Window 'OpenLab' -Name 'WAV imported'
+    $null = Wait-Node -Window 'OpenLab' -Name 'WAV imported' -Prefix
     Press -Name 'Play'
     $null = Wait-Node -Window 'OpenLab' -Name 'Playing'
     $null = Wait-Node -Window 'OpenLab' -Name 'Playback ended'

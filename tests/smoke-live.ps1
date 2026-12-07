@@ -111,7 +111,7 @@ try {
     } finally { $writer.Dispose() }
     Press 'Import WAV'
     Choose-File 'Import WAV' $source
-    $null = Wait-Node -Window OpenLab -Name 'WAV imported'
+    $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
     Press 'Save'
     $null = Wait-Node -Window OpenLab -Name 'Project saved'
     $initial = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json

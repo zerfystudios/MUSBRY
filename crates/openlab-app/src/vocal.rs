@@ -1,5 +1,5 @@
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
-use openlab_core::{Frame, Uuid};
+use openlab_core::{Frame, KeyMode, MusicalKey, Uuid};
 use openlab_engine::{
     PitchAnalysis, PitchEdit, PitchRegion, PitchSettings, Scale, VocalKey, VocalKeyEstimate,
 };
@@ -10,6 +10,16 @@ const NOTES: [&str; 12] = [
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ClipKey(pub Uuid, pub Frame, pub Frame);
+
+fn project_scale(key: MusicalKey) -> (u8, Scale) {
+    (
+        key.root,
+        match key.mode {
+            KeyMode::Major => Scale::Major,
+            KeyMode::Minor => Scale::Minor,
+        },
+    )
+}
 
 fn key_name(root: u8, scale: Scale) -> String {
     match scale {
@@ -58,7 +68,12 @@ impl Default for Vocal {
     }
 }
 impl Vocal {
-    pub fn loaded(&mut self, id: ClipKey, analysis: PitchAnalysis) -> String {
+    pub fn loaded(
+        &mut self,
+        id: ClipKey,
+        analysis: PitchAnalysis,
+        project_key: Option<MusicalKey>,
+    ) -> String {
         let PitchAnalysis { regions, key } = analysis;
         self.clip = Some(id);
         self.offsets = vec![0.; regions.len()];
@@ -78,6 +93,9 @@ impl Vocal {
             format!("{heading} {}", key_name(root, scale))
         } else if self.regions.is_empty() {
             "No sustained pitched notes found".into()
+        } else if let Some(key) = project_key {
+            (self.root, self.scale) = project_scale(key);
+            format!("Using project key {}", key.label())
         } else {
             "Too little stable pitch for a key. Try Chromatic or a longer phrase".into()
         }
@@ -88,6 +106,7 @@ impl Vocal {
         ui: &mut egui::Ui,
         clip: Option<(ClipKey, Option<bool>)>,
         busy: bool,
+        project_key: Option<MusicalKey>,
     ) -> Option<Command> {
         let Some((id, bypass)) = clip else {
             ui.label("Select an audio clip to tune it.");
@@ -123,6 +142,12 @@ impl Vocal {
             ui.label("Select or drag a note to change its pitch.");
         } else if current {
             ui.horizontal_wrapped(|ui|{
+                if let Some(key) = project_key
+                    && ui.add_enabled(!busy && (self.root, self.scale) != project_scale(key), egui::Button::new("Use project key"))
+                        .on_hover_text(key.label()).clicked()
+                {
+                    (self.root, self.scale) = project_scale(key);
+                }
                 if let Some(estimate)=self.key_estimate.filter(|e|e.tentative){
                     ui.label(format!("Best guess {}",key_name(estimate.primary.root,estimate.primary.scale)))
                         .on_hover_text("Short or ambiguous phrases can fit several keys. Compare by ear or choose the song's key.");

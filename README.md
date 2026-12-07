@@ -38,9 +38,11 @@ See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 ## First project
 
 1. Click **New project** and choose a name and location. OpenLab creates a folder with a `.openlab` extension. To reopen it, choose `Project.openlab` inside that folder.
-2. Click **Record**, then **Stop** to keep the take. Existing tracks play under the recording. Use **M** on a track or **Mute** in the mix console to change what you hear for that take. Import a WAV or drop a WAV or Standard MIDI File into the arrangement. Click or drag the ruler to move the playhead before or during playback. The **Bars** button switches to elapsed time, and the grid BPM also controls the MIDI editor grid.
+2. Click **Record**, then **Stop** to keep the take. Existing tracks play under the recording. Use **M** on a track or **Mute** in the mix console to change what you hear for that take. Import a WAV or drop a WAV or Standard MIDI File into the arrangement. Click or drag the ruler to move the playhead before or during playback. The **Bars** button switches to elapsed time.
 3. Drag audio clips along the timeline or onto another unfrozen audio track. Drag a track’s name up or down to reorder it. Each track header has FX, mute, solo, gain and pan controls. Select a clip and open **Clip controls** for trim, split and other edits. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
 4. Click **Save** or press **Ctrl+S**. **Export WAV** creates a new stereo float32 WAV from frame zero through the end of the arrangement.
+
+The first WAV you import estimates the project BPM and musical key. You can edit both in the transport. The tempo sets the bar ruler and the MIDI and drum grids. [First-import BPM and key](docs/project-tempo-key.md)
 
 This build uses the Windows default audio devices. The project starts at the default output rate, with a 48 kHz fallback for offline work. Import mono or stereo WAVs from 8 to 192 kHz, including 44.1 kHz and 32 kHz. OpenLab makes a project-rate copy and preserves the original file. Recording and playback also convert between the project rate and the Windows devices’ rates within that range. Playback and recording use the default Windows device clocks. Captured takes stay anchored to where recording started. Import, freeze and offline rendering require stopped transport. After an interrupted session, the app can open a newer autosave for review and offer a **Recover take** button for readable recordings outside the manifest.
 

@@ -1,0 +1,9 @@
+# Project tempo and key
+
+The first WAV you import with **Import WAV** or by dropping it onto the arrangement is analyzed on the import worker. OpenLab estimates a single tempo from repeating transients and estimates a major or minor key from harmonic content. The status shows the result and marks tentative estimates as guesses. If it reports **Tempo unclear** or **Key unclear**, that setting keeps its previous value. Successful first imports consume the one-time analysis even when a result is unclear.
+
+The transport BPM field is editable and the key menu lets you choose any major or minor key or clear it. The project saves both settings. BPM controls the ruler and instrument grids, and MIDI export writes the project tempo and key signature. OpenTune can use the project key manually and falls back to it when an analyzable vocal lacks a clear key. The imported audio keeps its timing and pitch. Undoing the first import restores the settings and eligibility for first-import analysis.
+
+Later arrangement imports preserve the settings. Microphone takes, MIDI imports and loading samples into the drum rack do not count as the first WAV import. Older projects with existing audio use the initial 120 BPM and unset key until edited.
+
+The analyzer samples up to 72 seconds. It can choose half or double the intended tempo, confuse closely related keys, or abstain on short, sparse or noisy material. It estimates one tempo from 40 to 240 BPM and one overall key. Projects with tempo or key changes may need a manual choice. The rhythm stage uses spectral flux and autocorrelation, and the harmonic stage uses stereo spectra, pitch-class profiles, and bass weighting. [Ellis, Beat Tracking by Dynamic Programming](https://doi.org/10.1080/09298210701653344) [Gómez, Tonal Description of Music Audio Signals](https://mtg.upf.edu/node/472)

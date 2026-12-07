@@ -241,6 +241,55 @@ fn painting_uses_the_trimmed_length_and_stops_at_other_audio() {
     assert_eq!(project.session().tracks[0].clips.len(), 2);
 }
 
+#[test]
+fn first_wav_adopts_settings_atomically_and_later_imports_preserve_overrides() {
+    use openlab_core::{DEFAULT_BPM, KeyMode, MusicalKey};
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("Session.openlab");
+    let mut project = Project::create(&root, "Session".into(), 48_000).unwrap();
+    let asset = project.next_asset().unwrap();
+    sample(&asset.path, 48_000);
+    let minor = MusicalKey {
+        root: 9,
+        mode: KeyMode::Minor,
+    };
+    project
+        .attach_import(asset.id, "Backing".into(), 250, Some(112), Some(minor))
+        .unwrap();
+    assert_eq!(project.session().tempo_bpm, 112);
+    assert_eq!(project.session().key, Some(minor));
+    assert_eq!(project.session().tracks[0].clips[0].start, 250);
+    assert!(project.session().first_wav_import_done);
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tempo_bpm, DEFAULT_BPM);
+    assert!(project.session().key.is_none() && !project.session().first_wav_import_done);
+    assert!(project.session().tracks.is_empty());
+    project.step_history(false).unwrap();
+    project
+        .edit(|song| {
+            song.tempo_bpm = 117;
+            Ok(())
+        })
+        .unwrap();
+    let second = project.next_asset().unwrap();
+    sample(&second.path, 48_000);
+    let other = MusicalKey {
+        root: 2,
+        mode: KeyMode::Major,
+    };
+    project
+        .attach_import(second.id, "Vocal".into(), 1000, Some(90), Some(other))
+        .unwrap();
+    project.save().unwrap();
+    drop(project);
+    let project = Project::open(&root.join("Project.openlab"))
+        .unwrap()
+        .project;
+    assert_eq!(project.session().tempo_bpm, 117);
+    assert_eq!(project.session().key, Some(minor));
+    assert_eq!(project.session().tracks.len(), 2);
+}
+
 fn sample(path: &Path, rate: u32) {
     let mut wav = RecordingWav::create(path, rate, 1).unwrap();
     wav.write([0.25, 0.0]).unwrap();

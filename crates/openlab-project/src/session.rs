@@ -2,7 +2,7 @@ use crate::{WavInfo, WavInput};
 use anyhow::{Context, Result, ensure};
 use openlab_core::{
     Asset, DrumChannel, DrumSource, Frame, GainPoint, MAX_DRUM_SAMPLE_SECONDS, MAX_TIMELINE_FRAMES,
-    Note, Session, Track, TrackKind, Uuid, stock_drum_frames,
+    MusicalKey, Note, Session, Track, TrackKind, Uuid, stock_drum_frames,
 };
 use openlab_dsp::{Insert, Resampler, resampled_frames};
 use std::{
@@ -260,20 +260,48 @@ impl Project {
         track: Option<Uuid>,
         start: Frame,
     ) -> Result<Uuid> {
-        let target = self.asset_target(id)?;
-        let info = target.inspect()?;
+        let asset = self.audio_asset(id, name)?;
+        self.edit(|session| session.insert_asset(id, asset, track, start))
+    }
+
+    /// Attach imported audio and adopt the first file's measurements in the same undo step.
+    pub fn attach_import(
+        &mut self,
+        id: Uuid,
+        name: String,
+        start: Frame,
+        tempo: Option<u32>,
+        key: Option<MusicalKey>,
+    ) -> Result<Uuid> {
+        let asset = self.audio_asset(id, name)?;
+        self.edit(|session| {
+            let clip = session.insert_asset(id, asset, None, start)?;
+            if !session.first_wav_import_done {
+                session.first_wav_import_done = true;
+                if let Some(tempo) = tempo {
+                    session.tempo_bpm = tempo;
+                }
+                if let Some(key) = key {
+                    session.key = Some(key);
+                }
+            }
+            Ok(clip)
+        })
+    }
+
+    fn audio_asset(&self, id: Uuid, name: String) -> Result<Asset> {
+        let info = self.asset_target(id)?.inspect()?;
         let name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
         let name = if name.trim().is_empty() {
             "Audio".to_owned()
         } else {
             name
         };
-        let asset = Asset {
+        Ok(Asset {
             name,
             channels: info.channels,
             frames: info.frames,
-        };
-        self.edit(|session| session.insert_asset(id, asset, track, start))
+        })
     }
 
     pub fn recovery_takes(&self) -> Result<Vec<Uuid>> {

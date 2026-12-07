@@ -14,6 +14,10 @@ The optional large-file test runs with `cargo test --locked -p openlab-engine --
 
 Run `scripts/package-preview.ps1` after the locked Windows release build. The script requires Cargo for the local dependency and notice inventory and creates a new ZIP under target. Extract it locally and compare the three EXE files against the included SHA256SUMS.txt. Public release gates remain on the project checklist.
 
+## First-import BPM and key
+
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-project-identity.ps1` on a Windows desktop. It imports two generated songs at different tempos and keys, checks the transport and project manifest, and verifies undo, redo, reopening and manual overrides. Rust integration tests cover stereo arrangements, rhythm without harmony, ambiguous input and project migration.
+
 ## Drum sampling
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-drums.ps1` on Windows. It adds and replaces WAV channels, edits a sampler effect, sets steps, saves the kit and exports audio with both samples. The Rust drum sampler integration tests check frame timing, stereo output, pitch, trim, reverse, fades, persistence, undo and note gating. Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-drum-roll.ps1` for native per-sound drawing, movement, resize, velocity, clipboard editing and undo.

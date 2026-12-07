@@ -74,7 +74,7 @@ try {
     Source-Wav $tone $source.sample_rate
     Press 'Import WAV'
     Choose-File 'Import WAV' $tone
-    $null = Wait-Node -Window OpenLab -Name 'WAV imported'
+    $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
     Press 'Vocal pitch'
     Press 'Analyze pitch'
     $analysis = Wait-Node -Window OpenLab -Name 'Pitch analysis complete' -Prefix

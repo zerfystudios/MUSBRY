@@ -22,7 +22,12 @@ function Wait-Node {
         foreach ($top in $root.FindAll($children, $processCondition)) {
             $parent = if ($top.Current.Name -eq $Window) { $top } else { $top.FindFirst($descendants, $windowCondition) }
             if (!$parent) { continue }
-            foreach ($node in $parent.FindAll($descendants, $any)) {
+            try {
+                $nodes = $parent.FindAll($descendants, $any)
+            } catch [System.Windows.Automation.ElementNotAvailableException] {
+                continue # The app can replace its accessibility tree while opening a dialog.
+            }
+            foreach ($node in $nodes) {
                 if ($TextEntry -and $node.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { continue }
                 if (($EditIds -and $node.Current.AutomationId -in $EditIds -and
                      $node.Current.ClassName -eq 'Edit') -or
