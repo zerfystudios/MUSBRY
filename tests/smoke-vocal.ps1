@@ -76,6 +76,10 @@ try {
     Choose-File 'Import WAV' $tone
     $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
     Press 'Vocal pitch'
+    if (!$IdentifyKey) {
+        Press 'Apply vocal tuning'
+        $null = Wait-Node -Window OpenLab -Name 'OpenTune rendered to clip'
+    }
     Press 'Analyze pitch'
     $analysis = Wait-Node -Window OpenLab -Name 'Pitch analysis complete' -Prefix
     if ($IdentifyKey) {
@@ -90,6 +94,16 @@ try {
         $alternate.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Wait-Node -Window OpenLab -Name "Using $alternativeName"
     }
+    $strength = (Wait-Node -Window OpenLab -Name 'Correction amount').GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    $retune = (Wait-Node -Window OpenLab -Name 'Retune time').GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    $strength.SetValue(38)
+    $retune.SetValue(90)
+    Press 'Hard snap'
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (($strength.Current.Value -ne 100 -or $retune.Current.Value -ne 0) -and $timer.Elapsed.TotalSeconds -lt 3) {
+        Start-Sleep -Milliseconds 30
+    }
+    if ($strength.Current.Value -ne 100 -or $retune.Current.Value -ne 0) { throw 'Hard snap did not set 100% correction at 0 ms' }
     Capture 'open-tune'
     Press 'Apply vocal tuning'
     $null = Wait-Node -Window OpenLab -Name 'OpenTune rendered to clip'

@@ -406,7 +406,26 @@ impl Studio {
                             ));
                             self.set_status("Analyzing clip pitch");
                         }
-                        Command::Render(edits, settings, name) => {
+                        Command::Tune(settings) => {
+                            let target = project.next_asset()?;
+                            let output = target.path.clone();
+                            self.job = Some(Job::Processed(
+                                worker.spawn(move || {
+                                    openlab_engine::render_tune(
+                                        &source,
+                                        rate,
+                                        settings,
+                                        &output,
+                                        || false,
+                                    )
+                                })?,
+                                id,
+                                target,
+                                "OpenTune".into(),
+                            ));
+                            self.set_status("Rendering OpenTune");
+                        }
+                        Command::Render(edits, settings) => {
                             ensure!(
                                 self.vocal.clip == Some(key),
                                 "Analyze the current clip first"
@@ -430,9 +449,9 @@ impl Studio {
                                 })?,
                                 id,
                                 target,
-                                name.into(),
+                                "OpenPitch".into(),
                             ));
-                            self.set_status(format!("Rendering {name}"));
+                            self.set_status("Rendering OpenPitch");
                         }
                         Command::Bypass => unreachable!(),
                     }

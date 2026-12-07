@@ -1,7 +1,8 @@
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use openlab_core::{Frame, KeyMode, MusicalKey, Uuid};
 use openlab_engine::{
-    PitchAnalysis, PitchEdit, PitchRegion, PitchSettings, Scale, VocalKey, VocalKeyEstimate,
+    PitchAnalysis, PitchEdit, PitchRegion, PitchSettings, Scale, TuneSettings, VocalKey,
+    VocalKeyEstimate,
 };
 
 const NOTES: [&str; 12] = [
@@ -31,7 +32,8 @@ fn key_name(root: u8, scale: Scale) -> String {
 
 pub enum Command {
     Analyze,
-    Render(Vec<PitchEdit>, PitchSettings, &'static str),
+    Render(Vec<PitchEdit>, PitchSettings),
+    Tune(TuneSettings),
     Bypass,
 }
 
@@ -45,7 +47,9 @@ pub struct Vocal {
     root: u8,
     scale: Scale,
     key_estimate: Option<VocalKeyEstimate>,
+    key_selected: bool,
     amount: f32,
+    retune: f32,
     transition: f32,
     formants: bool,
 }
@@ -61,7 +65,9 @@ impl Default for Vocal {
             root: 0,
             scale: Scale::Chromatic,
             key_estimate: None,
+            key_selected: false,
             amount: 100.,
+            retune: 0.,
             transition: 14.,
             formants: true,
         }
@@ -85,6 +91,7 @@ impl Vocal {
             let VocalKey { root, scale } = estimate.primary;
             self.root = root;
             self.scale = scale;
+            self.key_selected = true;
             let heading = if estimate.tentative {
                 "Best guess"
             } else {
@@ -95,6 +102,7 @@ impl Vocal {
             "No sustained pitched notes found".into()
         } else if let Some(key) = project_key {
             (self.root, self.scale) = project_scale(key);
+            self.key_selected = true;
             format!("Using project key {}", key.label())
         } else {
             "Too little stable pitch for a key. Try Chromatic or a longer phrase".into()
@@ -112,6 +120,12 @@ impl Vocal {
             ui.label("Select an audio clip to tune it.");
             return None;
         };
+        if !self.key_selected
+            && let Some(key) = project_key
+        {
+            (self.root, self.scale) = project_scale(key);
+            self.key_selected = true;
+        }
         let current = self.clip == Some(id);
         let mut command = None;
         ui.horizontal_wrapped(|ui| {
@@ -140,15 +154,16 @@ impl Vocal {
         });
         if self.manual {
             ui.label("Select or drag a note to change its pitch.");
-        } else if current {
+        } else {
             ui.horizontal_wrapped(|ui|{
                 if let Some(key) = project_key
                     && ui.add_enabled(!busy && (self.root, self.scale) != project_scale(key), egui::Button::new("Use project key"))
                         .on_hover_text(key.label()).clicked()
                 {
                     (self.root, self.scale) = project_scale(key);
+                    self.key_selected = true;
                 }
-                if let Some(estimate)=self.key_estimate.filter(|e|e.tentative){
+                if let Some(estimate) = self.key_estimate.filter(|estimate| current && estimate.tentative) {
                     ui.label(format!("Best guess {}",key_name(estimate.primary.root,estimate.primary.scale)))
                         .on_hover_text("Short or ambiguous phrases can fit several keys. Compare by ear or choose the song's key.");
                     if let Some(alternate)=estimate.alternate {
@@ -156,13 +171,13 @@ impl Vocal {
                         let label=format!("Try {}",key_name(choice.root,choice.scale));
                         if ui.add_enabled(!busy,egui::Button::new(label)).clicked(){self.root=choice.root;self.scale=choice.scale;}
                     }
-                } else if self.key_estimate.is_none() && !self.regions.is_empty(){
+                } else if current && self.key_estimate.is_none() && !self.regions.is_empty(){
                     if ui.add_enabled(!busy && self.scale!=Scale::Chromatic,egui::Button::new("Use Chromatic")).clicked(){self.scale=Scale::Chromatic;}
                     ui.label("A longer phrase gives a better key estimate.");
                 }
             });
         }
-        if current && self.regions.is_empty() {
+        if self.manual && current && self.regions.is_empty() {
             ui.label("No sustained pitched notes found.");
         }
         let ready = current && !self.regions.is_empty();
@@ -200,12 +215,38 @@ impl Vocal {
             self.tune_surface(ui, busy);
         }
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::DragValue::new(&mut self.transition)
-                    .range(2.0..=80.0)
-                    .suffix(" ms transition"),
+            if self.manual {
+                ui.add_enabled(
+                    !busy,
+                    egui::DragValue::new(&mut self.transition)
+                        .range(2.0..=80.0)
+                        .suffix(" ms transition"),
+                );
+            } else {
+                let speed = ui
+                    .add_enabled(
+                        !busy,
+                        egui::DragValue::new(&mut self.retune)
+                            .range(0.0..=160.0)
+                            .suffix(" ms retune"),
+                    )
+                    .on_hover_text(
+                        "0 ms snaps immediately. Increase retune time for smoother bends.",
+                    );
+                ui.ctx()
+                    .accesskit_node_builder(speed.id, |node| node.set_label("Retune time"));
+                if ui
+                    .add_enabled(!busy, egui::Button::new("Hard snap"))
+                    .clicked()
+                {
+                    self.amount = 100.;
+                    self.retune = 0.;
+                }
+            }
+            ui.add_enabled(
+                !busy,
+                egui::Checkbox::new(&mut self.formants, "Preserve formants"),
             );
-            ui.checkbox(&mut self.formants, "Preserve formants");
             let label = if self.manual {
                 "Render pitch edits"
             } else {
@@ -213,33 +254,34 @@ impl Vocal {
             };
             if ui
                 .add_enabled(
-                    !busy && ready,
+                    !busy && (if self.manual { ready } else { self.amount > 0. }),
                     egui::Button::new(RichText::new(label).strong()),
                 )
                 .clicked()
             {
-                let edits = self
-                    .regions
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &region)| PitchEdit {
-                        region,
-                        shift: if self.manual {
-                            self.offsets[i]
-                        } else {
-                            (self.scale.target(self.root, region.midi) - region.midi) * self.amount
-                                / 100.
+                command = Some(if self.manual {
+                    let edits = self
+                        .regions
+                        .iter()
+                        .zip(&self.offsets)
+                        .map(|(&region, &shift)| PitchEdit { region, shift })
+                        .collect();
+                    Command::Render(
+                        edits,
+                        PitchSettings {
+                            transition_ms: self.transition,
+                            preserve_formants: self.formants,
                         },
-                    })
-                    .collect();
-                command = Some(Command::Render(
-                    edits,
-                    PitchSettings {
-                        transition_ms: self.transition,
+                    )
+                } else {
+                    Command::Tune(TuneSettings {
+                        root: self.root,
+                        scale: self.scale,
+                        amount: self.amount / 100.,
+                        retune_ms: self.retune,
                         preserve_formants: self.formants,
-                    },
-                    if self.manual { "OpenPitch" } else { "OpenTune" },
-                ));
+                    })
+                });
             }
         });
         command
@@ -265,20 +307,23 @@ impl Vocal {
                                     .small()
                                     .color(crate::MUTED),
                             );
-                            ui.add(
+                            let amount = ui.add(
                                 egui::DragValue::new(&mut self.amount)
                                     .range(0.0..=100.0)
                                     .speed(0.5)
                                     .fixed_decimals(0)
                                     .suffix("%"),
                             );
+                            ui.ctx().accesskit_node_builder(amount.id, |node| {
+                                node.set_label("Correction amount")
+                            });
                         });
                         let ink = ui.visuals().widgets.active.bg_stroke.color;
                         let (dial, response) =
                             ui.allocate_exact_size(Vec2::splat(111.), egui::Sense::drag());
                         if response.dragged() {
                             self.amount =
-                                (self.amount - response.drag_delta().y * 1.05).clamp(0., 100.);
+                                (self.amount - response.drag_motion().y * 1.05).clamp(0., 100.);
                         }
                         response.on_hover_text(
                             "Drag up or down to set how strongly notes move toward the scale",
@@ -319,11 +364,16 @@ impl Vocal {
                                     .show_ui(ui, |ui| {
                                         for scale in [Scale::Chromatic, Scale::Major, Scale::Minor]
                                         {
-                                            ui.selectable_value(
-                                                &mut self.scale,
-                                                scale,
-                                                format!("{scale:?}"),
-                                            );
+                                            if ui
+                                                .selectable_value(
+                                                    &mut self.scale,
+                                                    scale,
+                                                    format!("{scale:?}"),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.key_selected = true;
+                                            }
                                         }
                                     });
                             });

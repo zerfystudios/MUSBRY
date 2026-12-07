@@ -33,7 +33,7 @@ The monophonic pitch estimator is an original implementation of a normalized dif
 
 ## Vocal production additions
 
-OpenTune and OpenPitch use audio-stretch 0.1.0 (MIT), NeoDSP's Rust port of Signalsmith Stretch 1.3.2. The local worker uses exact-length phase-vocoder processing with optional formant compensation. Retain the upstream attribution notice in binary packaging. Pitch detection uses the existing OpenLab implementation inspired by YIN. The factory chains are original parameter combinations built from OpenLab's stock DSP. DISTRHO MVerb from DPF Plugins v1.7 is an external QA module. The preview does not redistribute it. [audio-stretch](https://docs.rs/audio-stretch/0.1.0/audio_stretch/) · [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) · [DPF Plugins v1.7](https://github.com/DISTRHO/DPF-Plugins/releases/tag/v1.7)
+OpenPitch uses audio-stretch 0.1.0 (MIT), NeoDSP's Rust port of Signalsmith Stretch 1.3.2 for exact-length phase-vocoder processing with optional formant compensation. OpenTune uses OpenLab’s pitch-synchronous overlap-add renderer. Retain the upstream attribution notice in binary packaging. Pitch detection uses the existing OpenLab implementation inspired by YIN. The factory chains are original parameter combinations built from OpenLab's stock DSP. DISTRHO MVerb from DPF Plugins v1.7 is an external QA module. The preview does not redistribute it. [audio-stretch](https://docs.rs/audio-stretch/0.1.0/audio_stretch/) · [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) · [DPF Plugins v1.7](https://github.com/DISTRHO/DPF-Plugins/releases/tag/v1.7)
 
 ## M2 and M3 additions
 

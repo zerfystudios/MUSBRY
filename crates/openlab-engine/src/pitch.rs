@@ -160,7 +160,15 @@ pub fn render_pitch(
         );
         cursor = e.region.end;
     }
-    let mut input = WavInput::open(&clip.path)?;
+    let mut input = pitch_source(clip, rate)?;
+    let info = input.info();
+    write_pitch_asset(path, rate, info.channels, |output| {
+        render_edits(&mut input, output, clip, edits, settings, cancelled)
+    })
+}
+
+pub(crate) fn pitch_source(clip: &RenderClip, rate: u32) -> Result<WavInput> {
+    let input = WavInput::open(&clip.path)?;
     let info = input.info();
     ensure!(
         info.sample_rate == rate
@@ -169,10 +177,38 @@ pub fn render_pitch(
             && clip.frames <= info.frames - clip.source_start,
         "Pitch source changed"
     );
-    let channels = usize::from(info.channels);
+    Ok(input)
+}
+
+pub(crate) fn write_pitch_asset(
+    path: &Path,
+    rate: u32,
+    channels: u16,
+    render: impl FnOnce(&mut RecordingWav) -> Result<()>,
+) -> Result<()> {
     let mut stage =
         tempfile::NamedTempFile::new_in(path.parent().context("Pitch output needs a directory")?)?;
-    let mut output = RecordingWav::from_file(stage.reopen()?, rate, info.channels)?;
+    let mut output = RecordingWav::from_file(stage.reopen()?, rate, channels)?;
+    render(&mut output)?;
+    output.finish()?;
+    stage.as_file_mut().sync_all()?;
+    stage
+        .persist_noclobber(path)
+        .context("Save new rendered pitch asset")?;
+    Ok(())
+}
+
+fn render_edits(
+    input: &mut WavInput,
+    output: &mut RecordingWav,
+    clip: &RenderClip,
+    edits: &[PitchEdit],
+    settings: PitchSettings,
+    cancelled: impl Fn() -> bool,
+) -> Result<()> {
+    let info = input.info();
+    let channels = usize::from(info.channels);
+    let rate = info.sample_rate;
     let mut shifter = Stretch::with_seed(217);
     shifter.preset_default(channels, rate as f32, false);
     let padding = (shifter.input_latency() + shifter.output_latency()) as Frame;
@@ -182,8 +218,8 @@ pub fn render_pitch(
     for e in edits.iter().filter(|e| e.shift.abs() >= 0.01) {
         ensure!(!cancelled(), "Pitch render cancelled");
         copy_range(
-            &mut input,
-            &mut output,
+            input,
+            output,
             clip.source_start + position,
             e.region.start - position,
             &mut block,
@@ -229,22 +265,16 @@ pub fn render_pitch(
         position = e.region.end;
     }
     copy_range(
-        &mut input,
-        &mut output,
+        input,
+        output,
         clip.source_start + position,
         clip.frames - position,
         &mut block,
         &cancelled,
-    )?;
-    output.finish()?;
-    stage.as_file_mut().sync_all()?;
-    stage
-        .persist_noclobber(path)
-        .context("Save new rendered pitch asset")?;
-    Ok(())
+    )
 }
 
-fn copy_range(
+pub(crate) fn copy_range(
     input: &mut WavInput,
     output: &mut RecordingWav,
     mut at: Frame,

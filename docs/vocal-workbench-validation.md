@@ -6,7 +6,9 @@ Windows x64 preview, December 7, 2026. OpenLab uses a track FX shortcut, colored
 
 ## Signal processing
 
-OpenTune detects sustained monophonic note regions, then moves each detected note center toward the nearest note in a chromatic, major or minor scale. Amount controls the degree of correction. The transition controls how quickly the rendered region blends into neighboring dry audio. OpenPitch shows these same regions as editable notes with independent semitone or fine pitch offsets. It supports note dragging, optional formant compensation and same-length rendering. Both share the open-source Rust port of Signalsmith Stretch. [audio-stretch 0.1.0](https://docs.rs/audio-stretch/0.1.0/audio_stretch/) · [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch)
+OpenTune measures the monophonic pitch contour every 5 ms and snaps it toward the chromatic, major or minor scale. Amount controls how far pitch moves. Retune time controls how quickly the correction responds. **Hard snap** sets 100% correction and 0 ms retune. Pitch-synchronous overlap-add places voiced waveform grains at the corrected pitch while keeping clip duration. **Preserve formants** keeps the waveform shape inside each grain, and unvoiced sections are copied dry with short voiced-edge ramps. OpenPitch still edits sustained note regions with separate semitone offsets, transition and formant compensation. [Time-domain pitch-synchronous overlap-add](https://www.isca-archive.org/interspeech_2005/cabral05_interspeech.pdf)
+
+OpenPitch uses the open-source Rust port of Signalsmith Stretch. [audio-stretch 0.1.0](https://docs.rs/audio-stretch/0.1.0/audio_stretch/) · [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch)
 
 Project schema 4 adds an optional processed asset and frame offset to clips. The original media remains in the session. Hear original/processed is a durable source toggle with undo. Clip movement, trimming, fades, splitting, the waveform and offline/real-time mixdown use the chosen source without shifting the clip on the timeline. Each subsequent pitch render starts from the dry audio. External plugin renders take the currently audible source, so they can follow a pitch render. Saving and reopening retains the audio and bypass state.
 
@@ -14,7 +16,7 @@ Eight factory racks combine existing OpenLab filters, equalizer, compressor, sat
 
 ## Vocal key detection
 
-**Analyze pitch** uses the selected clip’s sustained pitch regions to estimate a major or natural minor key. It compares a duration-weighted pitch-class histogram with major and minor key profiles and gives some weight to phrase endings. Shorter stable notes can contribute to key detection even when they are too brief for individual pitch edits. OpenTune selects the best-fitting key from at least two distinct pitch classes when the scores support a tonal match. Sparse and ambiguous phrases are marked **Best guess**, with a nearby alternative offered when available. If the audio does not support a tonal suggestion, the current setting stays selected and Chromatic remains available. The selected root and scale appear in OpenTune and remain editable. **Apply vocal tuning** still renders the correction as a separate step. [Key-finding profiles and correlation](https://rnhart.net/articles/key-finding/)
+**Analyze pitch** uses the selected clip’s sustained pitch regions to estimate a major or natural minor key. It compares a duration-weighted pitch-class histogram with major and minor key profiles and gives some weight to phrase endings. Shorter stable notes can contribute to key detection even when they are too brief for individual pitch edits. OpenTune selects the best-fitting key from at least two distinct pitch classes when the scores support a tonal match. Sparse and ambiguous phrases are marked **Best guess**, with a nearby alternative offered when available. If the audio does not support a tonal suggestion, the current setting stays selected and Chromatic remains available. The selected root and scale appear in OpenTune and remain editable. OpenTune starts in the project key when one is available and the tuning key has yet to be selected. **Apply vocal tuning** tracks and renders the clip even if **Analyze pitch** was skipped. [Key-finding profiles and correlation](https://rnhart.net/articles/key-finding/)
 
 ## Third-party effect support
 
@@ -22,7 +24,8 @@ The Plugins dock imports an installed Windows x64 VST3 or CLAP module into a loc
 
 ## Measured results
 
-- The Windows smoke fixture contained notes at 429.00 and 339.00 Hz. The OpenTune WAV measured 440.22 and 330.58 Hz. Moving only the first region up one semitone in OpenPitch measured 454.68 and 339.00 Hz. Each file kept its 96,000-frame duration at 48 kHz.
+- The current automated vocal-like fixture adds vibrato, a 55 ms syllable and broadband consonants. At 8, 32, 48 and 192 kHz, Hard snap reduced mean absolute pitch error on the sustained vowel from about 43 cents to under one cent. The short syllable reached its target and the unvoiced regions away from note boundaries stayed sample-identical.
+- In the Windows smoke test, Hard snap moved two detuned tones from 429.00 and 339.00 Hz to 439.83 and 329.51 Hz. Editing only the first region by one semitone in OpenPitch measured 454.65 and 339.00 Hz. Each export kept its 96,000-frame duration at 48 kHz.
 - The native plugin import loaded the Windows x64 VST3 and CLAP versions of the open-source DISTRHO MVerb. Both produced identical stereo samples and a mean absolute change of 0.0678494 from the dry input, with audible output after the dry fixture's last note. Both kept the input frame count.
 - The Rust integration test also verified trimmed/split processed offsets, save/reopen, dry playback, undo, and cancellation without publishing a partial pitch file. The factory-chain test validates all eight chains and checks that each changes a signal.
 

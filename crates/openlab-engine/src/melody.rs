@@ -33,6 +33,16 @@ pub(crate) fn scan_pitch(
     clip: &RenderClip,
     rate: u32,
     cancelled: impl Fn() -> bool,
+    visit: impl FnMut(Frame, Option<(f32, f64)>),
+) -> Result<()> {
+    scan_pitch_at(clip, rate, (10, 40), cancelled, visit)
+}
+
+pub(crate) fn scan_pitch_at(
+    clip: &RenderClip,
+    rate: u32,
+    (hop_ms, window_ms): (u32, u32),
+    cancelled: impl Fn() -> bool,
     mut visit: impl FnMut(Frame, Option<(f32, f64)>),
 ) -> Result<()> {
     let mut audio = WavInput::open(&clip.path)?;
@@ -51,8 +61,8 @@ pub(crate) fn scan_pitch(
     // Work near 8 kHz. Smooth before decimation, retaining each channel for antiphase stereo.
     let stride = (rate / 8000).max(1);
     let hz = f64::from(rate) / f64::from(stride);
-    let hop = (hz * 0.01).round() as usize;
-    let window = 4 * hop;
+    let hop = (hz * f64::from(hop_ms) / 1000.).round() as usize;
+    let window = hop * (window_ms / hop_ms) as usize;
     let mut samples = vec![[0.0; 2]; window / 2];
     samples.reserve(window);
     let mut curve = vec![0.0_f64; (hz / 70.).ceil() as usize + 2];

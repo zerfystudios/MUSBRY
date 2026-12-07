@@ -16,6 +16,8 @@ mod live;
 pub use live::LivePlayback;
 mod mix;
 mod pitch;
+mod tune;
+pub use tune::{TuneSettings, render_tune};
 mod playback;
 pub use pitch::{
     PitchAnalysis, PitchEdit, PitchRegion, PitchSettings, Scale, analyze_pitch,

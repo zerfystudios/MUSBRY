@@ -27,7 +27,7 @@ Choose **Create Night Drive session** on the home screen to save a playable, fou
 
 ## Vocal production and plugin import
 
-- Select an audio clip and open **Vocal pitch → Analyze pitch**. OpenTune selects the best-fitting key and scale. Short or ambiguous vocal phrases show a tentative guess and offer a close alternative when available. You can override the selection, set correction strength, then apply. In **OpenPitch**, drag a note vertically or set its semitone offset and render. **Hear original** and **Hear processed** switch the clip source without changing its placement, fades or track effects.
+- Select an audio clip and open **Vocal pitch**. For a pronounced tuned-vocal effect, choose the song’s key or run **Analyze pitch** for a vocal key estimate. Click **Hard snap** and **Apply vocal tuning**. **Hard snap** sets 100% strength and 0 ms retune. Increase retune time or lower the amount for a softer effect. In **OpenPitch**, analyze first, then drag or transpose individual notes. **Hear original** and **Hear processed** let you compare on the same timeline clip.
 - Open **FX** on a track header or choose **FX rack** in the bottom dock. **Factory chains** includes eight original combinations for vocals, drums, bass, keys, guitar and mix bus. Loading a chain replaces the current stock rack as a single undoable edit.
 - Open **Plugins** to import a local Windows x64 VST3 file, VST3 bundle or CLAP file. OpenLab probes the module in a separate process. **Render plugin to clip** processes up to 30 seconds of the currently audible clip with the plugin's default settings. The new render belongs to the project. This workflow supports compatible stereo effects. Live hosting, third-party editors and VST2 remain open.
 
