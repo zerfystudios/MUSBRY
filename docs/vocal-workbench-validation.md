@@ -14,7 +14,7 @@ Eight factory racks combine existing OpenLab filters, equalizer, compressor, sat
 
 ## Vocal key detection
 
-**Analyze pitch** uses the selected clip’s sustained pitch regions to estimate a major or natural minor key. It compares a duration-weighted pitch-class histogram with major and minor key profiles and gives some weight to phrase endings. It leaves the current OpenTune setting when the phrase is too short, has too few distinct notes, or gives similar scores for multiple keys. The selected root and scale appear in OpenTune and remain editable. **Apply vocal tuning** still renders the correction as a separate step. [Key-finding profiles and correlation](https://rnhart.net/articles/key-finding/)
+**Analyze pitch** uses the selected clip’s sustained pitch regions to estimate a major or natural minor key. It compares a duration-weighted pitch-class histogram with major and minor key profiles and gives some weight to phrase endings. Shorter stable notes can contribute to key detection even when they are too brief for individual pitch edits. OpenTune selects the best-fitting key from at least two distinct pitch classes when the scores support a tonal match. Sparse and ambiguous phrases are marked **Best guess**, with a nearby alternative offered when available. If the audio does not support a tonal suggestion, the current setting stays selected and Chromatic remains available. The selected root and scale appear in OpenTune and remain editable. **Apply vocal tuning** still renders the correction as a separate step. [Key-finding profiles and correlation](https://rnhart.net/articles/key-finding/)
 
 ## Third-party effect support
 

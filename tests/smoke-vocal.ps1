@@ -82,8 +82,13 @@ try {
         if ($analysis.Current.Name -notmatch 'Estimated vocal key F major') {throw "Inferred an unexpected key: $($analysis.Current.Name)"}
         $null = Wait-Node -Window OpenLab -Name 'Using F major'
     } else {
-        if ($analysis.Current.Name -notmatch 'Key unclear') {throw 'Two notes should leave the current key unchanged'}
-        $null = Wait-Node -Window OpenLab -Name 'Using Chromatic'
+        if ($analysis.Current.Name -notmatch 'Best guess (.+)$') {throw "Expected a tentative key for the short phrase: $($analysis.Current.Name)"}
+        $guessed = $Matches[1]
+        $null = Wait-Node -Window OpenLab -Name "Using $guessed"
+        $alternate = Wait-Node -Window OpenLab -Name 'Try ' -Prefix
+        $alternativeName = $alternate.Current.Name.Substring(4)
+        $alternate.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Node -Window OpenLab -Name "Using $alternativeName"
     }
     Capture 'open-tune'
     Press 'Apply vocal tuning'

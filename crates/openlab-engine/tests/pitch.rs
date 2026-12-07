@@ -169,7 +169,7 @@ fn analyzes_only_the_selected_wav_range_and_detects_minor() {
     let analysis = analyze_vocal_pitch(&clip, rate, || false).unwrap();
     assert_eq!(analysis.regions.first().unwrap().midi.round(), 74.);
     assert_eq!(
-        analysis.key,
+        analysis.key.map(|estimate| estimate.primary),
         Some(VocalKey {
             root: 2,
             scale: Scale::Minor

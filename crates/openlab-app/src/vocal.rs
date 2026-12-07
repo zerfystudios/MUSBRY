@@ -1,6 +1,8 @@
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use openlab_core::{Frame, Uuid};
-use openlab_engine::{PitchAnalysis, PitchEdit, PitchRegion, PitchSettings, Scale, VocalKey};
+use openlab_engine::{
+    PitchAnalysis, PitchEdit, PitchRegion, PitchSettings, Scale, VocalKey, VocalKeyEstimate,
+};
 
 const NOTES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -32,6 +34,7 @@ pub struct Vocal {
     manual: bool,
     root: u8,
     scale: Scale,
+    key_estimate: Option<VocalKeyEstimate>,
     amount: f32,
     transition: f32,
     formants: bool,
@@ -47,6 +50,7 @@ impl Default for Vocal {
             manual: false,
             root: 0,
             scale: Scale::Chromatic,
+            key_estimate: None,
             amount: 100.,
             transition: 14.,
             formants: true,
@@ -61,14 +65,21 @@ impl Vocal {
         self.regions = regions;
         self.selected = 0;
         self.drag = None;
-        if let Some(VocalKey { root, scale }) = key {
+        self.key_estimate = key;
+        if let Some(estimate) = key {
+            let VocalKey { root, scale } = estimate.primary;
             self.root = root;
             self.scale = scale;
-            format!("Estimated vocal key {}", key_name(root, scale))
+            let heading = if estimate.tentative {
+                "Best guess"
+            } else {
+                "Estimated vocal key"
+            };
+            format!("{heading} {}", key_name(root, scale))
         } else if self.regions.is_empty() {
             "No sustained pitched notes found".into()
         } else {
-            "Key unclear. Kept your current setting".into()
+            "Too little stable pitch for a key. Try Chromatic or a longer phrase".into()
         }
     }
 
@@ -110,6 +121,21 @@ impl Vocal {
         });
         if self.manual {
             ui.label("Select or drag a note to change its pitch.");
+        } else if current {
+            ui.horizontal_wrapped(|ui|{
+                if let Some(estimate)=self.key_estimate.filter(|e|e.tentative){
+                    ui.label(format!("Best guess {}",key_name(estimate.primary.root,estimate.primary.scale)))
+                        .on_hover_text("Short or ambiguous phrases can fit several keys. Compare by ear or choose the song's key.");
+                    if let Some(alternate)=estimate.alternate {
+                        let choice=if (self.root,self.scale)==(alternate.root,alternate.scale){estimate.primary}else{alternate};
+                        let label=format!("Try {}",key_name(choice.root,choice.scale));
+                        if ui.add_enabled(!busy,egui::Button::new(label)).clicked(){self.root=choice.root;self.scale=choice.scale;}
+                    }
+                } else if self.key_estimate.is_none() && !self.regions.is_empty(){
+                    if ui.add_enabled(!busy && self.scale!=Scale::Chromatic,egui::Button::new("Use Chromatic")).clicked(){self.scale=Scale::Chromatic;}
+                    ui.label("A longer phrase gives a better key estimate.");
+                }
+            });
         }
         if current && self.regions.is_empty() {
             ui.label("No sustained pitched notes found.");

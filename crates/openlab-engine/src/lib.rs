@@ -5,7 +5,7 @@ pub use analysis::{MixMetrics, analyze_reference, analyze_timeline};
 mod capture;
 mod instrument;
 mod key;
-pub use key::VocalKey;
+pub use key::{VocalKey, VocalKeyEstimate};
 mod melody;
 pub use melody::extract_melody;
 mod mix;

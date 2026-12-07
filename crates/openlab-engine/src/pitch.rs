@@ -55,7 +55,7 @@ pub const MAX_SECONDS: Frame = 120;
 
 pub struct PitchAnalysis {
     pub regions: Vec<PitchRegion>,
-    pub key: Option<crate::VocalKey>,
+    pub key: Option<crate::VocalKeyEstimate>,
 }
 
 pub fn analyze_vocal_pitch(
@@ -63,8 +63,14 @@ pub fn analyze_vocal_pitch(
     rate: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<PitchAnalysis> {
-    let regions = analyze_pitch(clip, rate, cancelled)?;
-    let key = crate::key::estimate(&regions, rate);
+    let runs = detect_runs(clip, rate, cancelled)?;
+    let evidence: Vec<_> = runs
+        .iter()
+        .filter(|(_, ticks)| *ticks >= 3)
+        .map(|(region, _)| *region)
+        .collect();
+    let key = crate::key::estimate(&evidence, rate);
+    let regions = sustained_regions(runs, rate);
     Ok(PitchAnalysis { regions, key })
 }
 
@@ -73,6 +79,23 @@ pub fn analyze_pitch(
     rate: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<PitchRegion>> {
+    Ok(sustained_regions(detect_runs(clip, rate, cancelled)?, rate))
+}
+
+fn sustained_regions(runs: Vec<(PitchRegion, u32)>, rate: u32) -> Vec<PitchRegion> {
+    runs.into_iter()
+        .filter_map(|(region, ticks)| {
+            (ticks >= 4 && region.end - region.start >= Frame::from(rate) * 55 / 1000)
+                .then_some(region)
+        })
+        .collect()
+}
+
+fn detect_runs(
+    clip: &RenderClip,
+    rate: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<(PitchRegion, u32)>> {
     ensure!(
         clip.frames <= Frame::from(rate) * MAX_SECONDS,
         "Pitch tools accept clips up to two minutes"
@@ -80,12 +103,15 @@ pub fn analyze_pitch(
     let mut out = Vec::new();
     let mut run: Option<(i32, Frame, f32, u32)> = None;
     let mut finish = |(_, start, sum, n), end: Frame| {
-        if end - start >= Frame::from(rate) * 55 / 1000 && n >= 4 {
-            out.push(PitchRegion {
-                start,
-                end,
-                midi: sum / n as f32,
-            });
+        if end > start {
+            out.push((
+                PitchRegion {
+                    start,
+                    end,
+                    midi: sum / n as f32,
+                },
+                n,
+            ));
         }
     };
     crate::melody::scan_pitch(clip, rate, cancelled, |edge, note| {
