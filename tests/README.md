@@ -28,7 +28,7 @@ Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-ar
 
 ## Live transport
 
-Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-live.ps1` on Windows with default input and output devices. Pass `-ProjectRate 44100 -SourceRate 32000` to exercise mismatched-rate import and device I/O. The test checks a ruler click and drag during playback, gain and FX edits, track creation, simultaneous microphone capture with backing, and per-take mute and unmute from the arrangement and console. It records a short local microphone fixture in its artifacts directory. With headphones connected, pass `-OpenTune` to also verify the monitor alongside backing, toggling the return, and recording a dry take on an empty arrangement. The Rust monitor tests measure DSP delay and pitching with simulated device callbacks.
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-live.ps1` on Windows with default input and output devices. Pass `-ProjectRate 44100 -SourceRate 32000` to exercise mismatched-rate import and device I/O. The test checks a ruler click and drag during playback, gain and FX edits, track creation, simultaneous microphone capture with backing, and per-take mute and unmute from the arrangement and console. It records a short local microphone fixture in its artifacts directory. With headphones connected, pass `-OpenTune` to also verify preview before recording, live correction changes, independent backing playback, and enabling the return during a dry take on an empty arrangement. The Rust monitor tests measure DSP delay and pitching with simulated device callbacks.
 
 ## FX rack
 

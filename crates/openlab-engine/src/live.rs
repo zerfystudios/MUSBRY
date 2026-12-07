@@ -2,7 +2,7 @@ use super::*;
 use anyhow::ensure;
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use mix::{BLOCK, Mixer};
-use monitor::{MonitorControl, MonitorFeed, MonitorReceive, MonitorSend};
+use monitor::{MonitorControl, MonitorFeed, MonitorReceive, MonitorSend, MonitorStatus};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES};
 use openlab_project::LiveTimeline;
 use playback::{OutputSource, RateBuffer, open_output, write_frame};
@@ -40,7 +40,13 @@ pub struct LivePlayback {
 
 impl LivePlayback {
     pub fn start(path: PathBuf, mix: LiveTimeline, at: Frame, backing: bool) -> Result<Self> {
-        Self::start_with_monitor(path, mix, at, backing, None)
+        Self::start_with_monitor(
+            path,
+            mix,
+            at,
+            backing.then(|| Arc::new(RecordClock::default())),
+            None,
+        )
     }
 
     pub fn start_monitored(
@@ -49,6 +55,7 @@ impl LivePlayback {
         at: Frame,
         tuning: TuneSettings,
         gain: f32,
+        align_to_backing: bool,
     ) -> Result<Self> {
         ensure!(
             (0.0..=1.0).contains(&tuning.amount)
@@ -56,14 +63,19 @@ impl LivePlayback {
                 && tuning.root < 12,
             "Invalid monitoring tuning"
         );
-        Self::start_with_monitor(path, mix, at, true, Some((tuning, gain)))
+        let clock = RecordClock::default();
+        if !align_to_backing {
+            // A microphone-only take can start capturing while the output opens.
+            clock.playback_ns.store(u64::MAX, Relaxed);
+        }
+        Self::start_with_monitor(path, mix, at, Some(Arc::new(clock)), Some((tuning, gain)))
     }
 
     fn start_with_monitor(
         path: PathBuf,
         mix: LiveTimeline,
         at: Frame,
-        backing: bool,
+        record_clock: Option<Arc<RecordClock>>,
         tuning: Option<(TuneSettings, f32)>,
     ) -> Result<Self> {
         let (monitor_send, monitor) = tuning
@@ -72,7 +84,6 @@ impl LivePlayback {
         let monitor_control = monitor_send.as_ref().map(|send| Arc::clone(&send.control));
         let control = Arc::new(Control::default());
         control.position.store(at, Relaxed);
-        let record_clock = backing.then(|| Arc::new(RecordClock::default()));
         let clock = record_clock.clone();
         let output_control = Arc::clone(&control);
         let operation = Operation::start(move |stop, stats| {
@@ -153,12 +164,15 @@ impl LivePlayback {
         })
     }
 
-    pub fn monitor_ready(&self) -> Option<bool> {
-        self.monitor_control.as_ref().map(|monitor| monitor.ready())
+    pub fn monitor_status(&self) -> Option<MonitorStatus> {
+        self.monitor_control
+            .as_ref()
+            .map(|monitor| monitor.status())
     }
 
-    pub fn set_monitor_gain(&self, gain: f32) {
+    pub fn update_monitor(&self, tuning: TuneSettings, gain: f32) {
         if let Some(monitor) = &self.monitor_control {
+            monitor.set_tuning(tuning);
             monitor.set_gain(gain);
         }
     }

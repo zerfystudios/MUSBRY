@@ -16,6 +16,7 @@ mod live;
 pub use live::LivePlayback;
 mod mix;
 mod monitor;
+pub use monitor::{InputMonitor, MonitorStatus};
 mod pitch;
 mod tune;
 pub use tune::{TuneSettings, render_tune};

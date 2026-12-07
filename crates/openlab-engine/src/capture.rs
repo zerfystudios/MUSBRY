@@ -45,7 +45,7 @@ pub(super) fn record(
         .then(|| Resampler::new(native_rate, format.sample_rate))
         .transpose()?;
     let (producer, mut consumer) = RingBuffer::new(native_rate as usize);
-    let stream = open_input(&device, &spec, producer, length, &stats, &stop, route)?;
+    let stream = open_input(&device, &spec, Some(producer), length, &stats, &stop, route)?;
     let mut output = CaptureFile {
         writer: RecordingWav::create(&path, format.sample_rate, format.channels)?,
         converter,
@@ -170,10 +170,36 @@ fn write_frame(
     Ok(())
 }
 
+pub(super) fn open_monitor_input(
+    device: &cpal::Device,
+    spec: &cpal::SupportedStreamConfig,
+    monitor: MonitorSend,
+    stats: &Arc<StreamStats>,
+    stop: &Arc<AtomicBool>,
+) -> Result<cpal::Stream> {
+    let length = CaptureLength {
+        input_frames: u64::MAX,
+        file_frames: u64::MAX,
+        file_rate: spec.sample_rate(),
+    };
+    open_input(
+        device,
+        spec,
+        None,
+        length,
+        stats,
+        stop,
+        Route {
+            clock: None,
+            monitor: Some(monitor),
+        },
+    )
+}
+
 fn open_input(
     device: &cpal::Device,
     spec: &cpal::SupportedStreamConfig,
-    producer: Producer<[f32; 2]>,
+    producer: Option<Producer<[f32; 2]>>,
     length: CaptureLength,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
@@ -198,7 +224,7 @@ fn open_input(
 fn input_stream<T: SizedSample>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    mut producer: Producer<[f32; 2]>,
+    mut producer: Option<Producer<[f32; 2]>>,
     length: CaptureLength,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
@@ -259,7 +285,9 @@ where
                         .get(1)
                         .map_or(0.0, |&sample| finite_sample(f32::from_sample_(sample))),
                 ];
-                if producer.push(frame).is_err() {
+                if let Some(producer) = &mut producer
+                    && producer.push(frame).is_err()
+                {
                     stats.failed.store(true, Relaxed);
                     break;
                 }
@@ -274,8 +302,11 @@ where
             }
             stats.publish_levels(levels);
             peak = peak.max(levels[0]).max(levels[1]);
-            let file_frames =
-                (frames * u64::from(length.file_rate) / native_rate).min(length.file_frames);
+            let file_frames = if native_rate == u64::from(length.file_rate) {
+                frames.min(length.file_frames)
+            } else {
+                (frames * u64::from(length.file_rate) / native_rate).min(length.file_frames)
+            };
             stats.frames.store(file_frames, Relaxed);
             stats.peak_bits.store(u64::from(peak.to_bits()), Relaxed);
         },

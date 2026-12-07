@@ -76,6 +76,12 @@ function Read-Level([string]$Meter) {
     return -120.0
 }
 
+function Set-MonitorCorrection([int]$Percent) {
+    $amount = Wait-Node -Window OpenLab -Name 'Correction amount'
+    $amount.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue($Percent)
+    $null = Wait-Node -Window OpenLab -Name "$Percent% live correction"
+}
+
 function Enable-TestMonitoring {
     Set-StudioToggle 'Live OpenTune' $true
     $level = Wait-Node -Window OpenLab -Name 'Monitor level'
@@ -159,10 +165,23 @@ try {
     Move-Playhead 2
     $null = Wait-Node -Window OpenLab -Name '00:02.' -Prefix
 
-    if ($OpenTune) { Enable-TestMonitoring }
+    if ($OpenTune) {
+        $media = Join-Path $project 'Media'
+        $before = @(Get-ChildItem -LiteralPath $media -Filter '*.wav').Count
+        Enable-TestMonitoring
+        $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active'
+        Set-MonitorCorrection 36
+        if (@(Get-ChildItem -LiteralPath $media -Filter '*.wav').Count -ne $before) {
+            throw 'Monitoring before Record created an audio file'
+        }
+    }
     Press 'Record'
     $null = Wait-Node -Window OpenLab -Name 'Recording from the Windows default input'
-    if ($OpenTune) { $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active' }
+    if ($OpenTune) {
+        $null = Wait-Node -Window OpenLab -Name '36% live correction'
+        Set-MonitorCorrection 0
+        Set-MonitorCorrection 83
+    }
     Start-Sleep -Milliseconds 420
     $backing = Read-Level 'Backing'
     if ($backing -lt -24) { throw 'The backing tone did not play during capture' }
@@ -184,7 +203,7 @@ try {
     if ($OpenTune) {
         Set-StudioToggle 'Live OpenTune' $false
         Set-StudioToggle 'Live OpenTune' $true
-        $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active'
+        $null = Wait-Node -Window OpenLab -Name '83% live correction'
     }
     Start-Sleep -Milliseconds 180
     Press 'Stop'
@@ -214,9 +233,10 @@ try {
         Press 'New project'
         Choose-File 'Create an OpenLab project' $emptyPath
         $null = Wait-Node -Window OpenLab -Name 'Project created'
-        Enable-TestMonitoring
         Press 'Record'
-        $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active'
+        $null = Wait-Node -Window OpenLab -Name 'Recording from the Windows default input'
+        Enable-TestMonitoring
+        $null = Wait-Node -Window OpenLab -Name '100% live correction'
         Start-Sleep -Milliseconds 450
         Press 'Stop'
         $null = Wait-Node -Window OpenLab -Name 'Recording saved' -Prefix
@@ -226,7 +246,7 @@ try {
         if ($song.tracks.Count -ne 1 -or $song.tracks[0].clips.Count -ne 1 -or $song.tracks[0].clips[0].processed) {
             throw 'Recording without backing did not produce a single dry clip'
         }
-        Write-Output 'Live OpenTune passed with backing and on an empty arrangement'
+        Write-Output 'Live OpenTune responded before Record, followed amount changes during a take, and enabled mid-take on an empty arrangement'
     }
 } catch {
     Write-Host $_.ScriptStackTrace

@@ -133,8 +133,10 @@ impl Vocal {
         ui: &mut egui::Ui,
         clip: Option<(ClipKey, Option<bool>)>,
         busy: bool,
+        monitoring: bool,
         project_key: Option<MusicalKey>,
     ) -> Option<Command> {
+        let tuning_busy = busy && !monitoring;
         if !self.key_selected
             && let Some(key) = project_key
         {
@@ -172,7 +174,7 @@ impl Vocal {
         } else {
             ui.horizontal_wrapped(|ui|{
                 if let Some(key) = project_key
-                    && ui.add_enabled(!busy && (self.root, self.scale) != project_scale(key), egui::Button::new("Use project key"))
+                    && ui.add_enabled(!tuning_busy && (self.root, self.scale) != project_scale(key), egui::Button::new("Use project key"))
                         .on_hover_text(key.label()).clicked()
                 {
                     (self.root, self.scale) = project_scale(key);
@@ -184,10 +186,10 @@ impl Vocal {
                     if let Some(alternate)=estimate.alternate {
                         let choice=if (self.root,self.scale)==(alternate.root,alternate.scale){estimate.primary}else{alternate};
                         let label=format!("Try {}",key_name(choice.root,choice.scale));
-                        if ui.add_enabled(!busy,egui::Button::new(label)).clicked(){self.root=choice.root;self.scale=choice.scale;}
+                        if ui.add_enabled(!tuning_busy,egui::Button::new(label)).clicked(){self.root=choice.root;self.scale=choice.scale;}
                     }
                 } else if current && self.key_estimate.is_none() && !self.regions.is_empty(){
-                    if ui.add_enabled(!busy && self.scale!=Scale::Chromatic,egui::Button::new("Use Chromatic")).clicked(){self.scale=Scale::Chromatic;}
+                    if ui.add_enabled(!tuning_busy && self.scale!=Scale::Chromatic,egui::Button::new("Use Chromatic")).clicked(){self.scale=Scale::Chromatic;}
                     ui.label("A longer phrase gives a better key estimate.");
                 }
             });
@@ -232,7 +234,7 @@ impl Vocal {
                 }
             });
         } else {
-            self.tune_surface(ui, busy);
+            self.tune_surface(ui, tuning_busy);
         }
         ui.horizontal_wrapped(|ui| {
             if self.manual {
@@ -245,7 +247,7 @@ impl Vocal {
             } else {
                 let speed = ui
                     .add_enabled(
-                        !busy,
+                        !tuning_busy,
                         egui::DragValue::new(&mut self.retune)
                             .range(0.0..=160.0)
                             .suffix(" ms retune"),
@@ -256,7 +258,7 @@ impl Vocal {
                 ui.ctx()
                     .accesskit_node_builder(speed.id, |node| node.set_label("Retune time"));
                 if ui
-                    .add_enabled(!busy, egui::Button::new("Hard snap"))
+                    .add_enabled(!tuning_busy, egui::Button::new("Hard snap"))
                     .clicked()
                 {
                     self.amount = 100.;

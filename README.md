@@ -42,7 +42,7 @@ See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 3. Drag audio clips along the timeline or onto another unfrozen audio track. Drag a track’s name up or down to reorder it. Each track header has FX, mute, solo, gain and pan controls. Select a clip and open **Clip controls** for trim, split and other edits. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
 4. Click **Save** or press **Ctrl+S**. **Export WAV** creates a new stereo float32 WAV from frame zero through the end of the arrangement.
 
-For live vocal tuning, plug in headphones and enable **Live OpenTune** in the recording toolbar. Choose the key, strength and retune speed in **Vocal pitch**, then press **Record**. You hear the tuned mic alongside the backing while the project saves a dry take. Adjust **Monitor level** or mute the live return during the take. [Live OpenTune and latency](docs/vocal-workbench-validation.md#live-monitoring)
+For live vocal tuning, plug in headphones and enable **Live OpenTune** in the recording toolbar. You can hear the mic right away and adjust the key, correction amount or retune speed in **Vocal pitch** as you listen. Press **Record** when ready. The headphones carry the tuned return alongside the backing and the project saves a dry take. [Live OpenTune and latency](docs/vocal-workbench-validation.md#live-monitoring)
 
 The first WAV you import estimates the project BPM and musical key. You can edit both in the transport. The tempo sets the bar ruler and the MIDI and drum grids. [First-import BPM and key](docs/project-tempo-key.md)
 
