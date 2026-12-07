@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 pub const NOTE_RELEASE_MS: u64 = 60;
 // Leave header room in a classic RIFF file containing two float32 channels.
 pub const MAX_TIMELINE_FRAMES: Frame = (u32::MAX as Frame - 128) / 8;
@@ -54,6 +54,8 @@ pub struct Track {
     pub gain_points: Vec<GainPoint>,
     #[serde(default)]
     pub inserts: Vec<Insert>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack_name: Option<String>,
     #[serde(default)]
     pub notes: Vec<Note>,
     #[serde(default)]
@@ -191,6 +193,9 @@ impl Session {
         for track in &self.tracks {
             ensure!(ids.insert(track.id), "Duplicate track or clip ID");
             valid_name(&track.name)?;
+            if let Some(name) = &track.rack_name {
+                valid_name(name)?;
+            }
             ensure!(
                 (-60.0..=12.0).contains(&track.gain_db),
                 "Track gain is out of range"
@@ -290,7 +295,7 @@ impl Session {
     }
 
     pub fn upgrade(&mut self) -> Result<()> {
-        if matches!(self.schema_version, 1..=3) {
+        if matches!(self.schema_version, 1..=4) {
             self.schema_version = SCHEMA_VERSION;
         }
         self.validate()
@@ -593,6 +598,7 @@ impl Track {
             output: None,
             gain_points: Vec::new(),
             inserts: Vec::new(),
+            rack_name: None,
             notes: Vec::new(),
             frozen: None,
         }

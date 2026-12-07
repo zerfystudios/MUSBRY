@@ -46,7 +46,8 @@
 - [x] Add a polyphonic synth, procedural drum voices, a piano grid and four-pad drum sequencer.
 - [x] Validate isolated stereo WAV processing with real VST3 and CLAP effects and rerun all 30 module scans.
 - [x] Import Windows x64 VST3/CLAP modules from the native browser and print compatible effects to a reversible clip render.
-- [x] Add eight original stock chains and expose the rack from the track header and dock.
+- [x] Add original stock chains and expose the rack from the track header and dock.
+- [x] Show editable processor cards and provide the seven-stage Laroi vocal rack with native dynamics, EQ, delay and room effects.
 - [x] Give the arrangement a compact transport, pinned track column, a bar/time ruler and a workspace strip with a collapsible editor dock.
 - [ ] Complete the stock catalog and preset library, sampler, factory sounds, instrument modulation and full piano-roll/drum editing.
 - [ ] Add timeline VST3/CLAP insert and instrument hosting, native editors, state, automation, latency compensation, routing, real-time isolation and the G3 validation matrix.

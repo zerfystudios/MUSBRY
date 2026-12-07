@@ -1,18 +1,15 @@
-use crate::{BLUE, MUTED, PURPLE, RAISED, timeline::time_label};
+use crate::{BLUE, PURPLE, RAISED, timeline::time_label};
 use anyhow::{Context, Result};
 use eframe::egui::{self, RichText, Vec2};
 use openlab_core::{
     Frame, GainPoint, MAX_TIMELINE_FRAMES, Note, Track, TrackKind, Uuid, release_frames,
 };
-use openlab_dsp::{Effect, FACTORY_CHAINS, Insert, PRESETS};
 use openlab_project::Project;
 
 pub struct Editors {
     pub rack: bool,
     pub automation: bool,
     pub midi: bool,
-    slot: usize,
-    effect: Option<(Uuid, usize, Effect, Effect)>,
     automation_db: f32,
     bar: u32,
     pub bpm: u32,
@@ -26,8 +23,6 @@ impl Default for Editors {
             rack: false,
             automation: false,
             midi: false,
-            slot: 0,
-            effect: None,
             automation_db: 0.0,
             bar: 1,
             bpm: 120,
@@ -74,226 +69,6 @@ fn edit(project: &mut Project, id: Uuid, apply: impl FnOnce(&mut Track)) -> Resu
         apply(track);
         Ok(())
     })
-}
-
-enum RackEdit {
-    Factory(&'static [Effect]),
-    Add(Effect),
-    Toggle(usize),
-    Swap(usize, usize),
-    Remove(usize),
-    Apply(usize, Effect),
-}
-
-pub fn rack(
-    ui: &mut egui::Ui,
-    project: &mut Project,
-    id: Uuid,
-    busy: bool,
-    state: &mut Editors,
-) -> Result<()> {
-    let track = track(project, id)?;
-    let mut import = false;
-    let mut export = false;
-    let mut action = None;
-    ui.push_id(("docked_rack", id), |ui| {
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.menu_button("Factory chains", |ui| {
-                    for &(name, effects) in FACTORY_CHAINS {
-                        if ui
-                            .button(name)
-                            .on_hover_text(
-                                "Replace this track's stock rack. Undo restores the previous rack.",
-                            )
-                            .clicked()
-                        {
-                            action = Some(RackEdit::Factory(effects));
-                            ui.close();
-                        }
-                    }
-                });
-                ui.menu_button("Add stock effect", |ui| {
-                    for (name, effect) in PRESETS {
-                        if ui.button(name).on_hover_text(effect.name()).clicked() {
-                            action = Some(RackEdit::Add(effect));
-                            ui.close();
-                        }
-                    }
-                });
-                import = ui.button("Load rack preset").clicked();
-                export = ui
-                    .add_enabled(
-                        !track.inserts.is_empty(),
-                        egui::Button::new("Save rack preset"),
-                    )
-                    .clicked();
-            });
-            if track.inserts.is_empty() {
-                ui.label(RichText::new("Add an effect to process this track.").color(MUTED));
-                return;
-            }
-            state.slot = state.slot.min(track.inserts.len() - 1);
-            egui::ScrollArea::horizontal()
-                .id_salt("processor_slots")
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for (index, insert) in track.inserts.iter().enumerate() {
-                            let label = if insert.enabled {
-                                insert.settings.name().to_owned()
-                            } else {
-                                format!("{} · Bypassed", insert.settings.name())
-                            };
-                            if ui
-                                .add(
-                                    egui::Button::new(label)
-                                        .selected(state.slot == index)
-                                        .min_size(Vec2::new(110., 27.)),
-                                )
-                                .clicked()
-                            {
-                                state.slot = index;
-                            }
-                        }
-                    });
-                });
-            let index = state.slot;
-            let insert = &track.inserts[index];
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .small_button(if insert.enabled { "Bypass" } else { "Enable" })
-                    .clicked()
-                {
-                    action = Some(RackEdit::Toggle(index));
-                }
-                if ui
-                    .add_enabled(index > 0, egui::Button::new("Move earlier"))
-                    .clicked()
-                {
-                    action = Some(RackEdit::Swap(index, index - 1));
-                }
-                if ui
-                    .add_enabled(
-                        index + 1 < track.inserts.len(),
-                        egui::Button::new("Move later"),
-                    )
-                    .clicked()
-                {
-                    action = Some(RackEdit::Swap(index, index + 1));
-                }
-            });
-            let original = track.inserts[state.slot].settings;
-            if state.effect.is_none_or(|(track, slot, was, _)| {
-                (track, slot, was) != (id, state.slot, original)
-            }) {
-                state.effect = Some((id, state.slot, original, original));
-            }
-            let (_, _, _, settings) = state.effect.as_mut().unwrap();
-            ui.separator();
-            effect_controls(ui, settings);
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(*settings != original, egui::Button::new("Apply settings"))
-                    .clicked()
-                {
-                    action = Some(RackEdit::Apply(state.slot, *settings));
-                }
-                if ui.button("Remove effect").clicked() {
-                    action = Some(RackEdit::Remove(state.slot));
-                }
-            });
-        });
-    });
-    if export
-        && let Some(path) = rfd::FileDialog::new()
-            .set_title("Save rack preset")
-            .add_filter("OpenLab preset", &["olpreset"])
-            .set_file_name("My rack.olpreset")
-            .save_file()
-    {
-        openlab_project::write_preset(&path, &track.inserts)?;
-    }
-    if import
-        && let Some(path) = rfd::FileDialog::new()
-            .set_title("Load rack preset")
-            .add_filter("OpenLab preset", &["olpreset"])
-            .pick_file()
-    {
-        let inserts = openlab_project::read_preset(&path)?;
-        edit(project, id, |t| t.inserts = inserts)?;
-        state.slot = 0;
-        state.effect = None;
-        return Ok(());
-    }
-    if let Some(action) = action {
-        match action {
-            RackEdit::Add(_) => state.slot = track.inserts.len(),
-            RackEdit::Factory(_) => state.slot = 0,
-            _ => {}
-        }
-        edit(project, id, |track| match action {
-            RackEdit::Factory(effects) => {
-                track.inserts = effects
-                    .iter()
-                    .map(|&settings| Insert {
-                        enabled: true,
-                        settings,
-                    })
-                    .collect()
-            }
-            RackEdit::Add(settings) => track.inserts.push(Insert {
-                enabled: true,
-                settings,
-            }),
-            RackEdit::Toggle(i) => track.inserts[i].enabled = !track.inserts[i].enabled,
-            RackEdit::Swap(i, j) => track.inserts.swap(i, j),
-            RackEdit::Remove(i) => {
-                track.inserts.remove(i);
-            }
-            RackEdit::Apply(i, settings) => track.inserts[i].settings = settings,
-        })?;
-        state.effect = None;
-    }
-    Ok(())
-}
-
-fn effect_controls(ui: &mut egui::Ui, settings: &mut Effect) {
-    let mut value = |field: &mut f32, range, label| {
-        ui.add(egui::Slider::new(field, range).text(label).max_decimals(2));
-    };
-    match settings {
-        Effect::HighPass { hz, q } | Effect::LowPass { hz, q } => {
-            value(hz, 30.0..=16_000.0, "Frequency (Hz)");
-            value(q, 0.35..=10.0, "Q");
-        }
-        Effect::PeakEq { hz, q, db } => {
-            value(hz, 30.0..=16_000.0, "Frequency (Hz)");
-            value(q, 0.35..=10.0, "Q");
-            value(db, -18.0..=18.0, "Gain (dB)");
-        }
-        Effect::Compressor {
-            threshold,
-            ratio,
-            attack_ms,
-            release_ms,
-            makeup,
-        } => {
-            value(threshold, -60.0..=0.0, "Threshold (dBFS)");
-            value(ratio, 1.0..=20.0, "Ratio");
-            value(attack_ms, 0.1..=100.0, "Attack (ms)");
-            value(release_ms, 5.0..=1000.0, "Release (ms)");
-            value(makeup, 0.0..=18.0, "Makeup (dB)");
-        }
-        Effect::SoftClip { drive_db, mix } => {
-            value(drive_db, 0.0..=24.0, "Drive (dB)");
-            value(mix, 0.0..=1.0, "Wet mix");
-        }
-        Effect::Delay { ms, feedback, mix } => {
-            value(ms, 1.0..=1200.0, "Time (ms)");
-            value(feedback, 0.0..=0.8, "Feedback");
-            value(mix, 0.0..=1.0, "Wet mix");
-        }
-    }
 }
 
 fn automation(

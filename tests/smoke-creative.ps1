@@ -101,6 +101,7 @@ try {
     Press 'Vocal leveling'
     Press 'Save rack preset'
     Choose-File 'Save rack preset' $preset
+    Press 'Options'
     Press 'Remove effect'
     Press 'Load rack preset'
     Choose-File 'Load rack preset' $preset

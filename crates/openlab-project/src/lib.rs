@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod preset;
-pub use preset::{read_preset, write_preset};
+pub use preset::{read_named_preset, read_preset, write_preset};
 mod peaks;
 pub use peaks::{PeakSource, WavePeaks};
 mod session;

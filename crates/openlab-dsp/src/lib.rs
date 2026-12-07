@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 
 mod presets;
-pub use presets::FACTORY_CHAINS;
+mod vocal;
+pub use presets::{FACTORY_CHAINS, LAROI_PRESET};
+use vocal::VocalProcessor;
+pub use vocal::{GRAPHIC_BANDS, VocalFx};
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -16,6 +19,10 @@ pub struct Insert {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
+    Vocal {
+        #[serde(flatten)]
+        processor: VocalFx,
+    },
     HighPass {
         hz: f32,
         q: f32,
@@ -110,6 +117,7 @@ pub const PRESETS: [(&str, Effect); 8] = [
 impl Effect {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Vocal { processor } => processor.name(),
             Self::HighPass { .. } => "High-pass filter",
             Self::LowPass { .. } => "Low-pass filter",
             Self::PeakEq { .. } => "Parametric EQ",
@@ -123,6 +131,7 @@ impl Effect {
         let frequency = |hz, q| (30.0..=16_000.0).contains(&hz) && (0.35..=10.0).contains(&q);
         let wet = |mix| (0.0..=1.0).contains(&mix);
         let valid = match self {
+            Self::Vocal { processor } => processor.valid(),
             Self::HighPass { hz, q } | Self::LowPass { hz, q } => frequency(hz, q),
             Self::PeakEq { hz, q, db } => frequency(hz, q) && (-18.0..=18.0).contains(&db),
             Self::Compressor {
@@ -149,6 +158,7 @@ impl Effect {
 
     pub fn tail(self, rate: u32) -> u64 {
         match self {
+            Self::Vocal { processor } => processor.tail(rate),
             Self::Delay { ms, feedback, mix } if mix > 0.0 => {
                 let taps = if feedback == 0.0 {
                     1
@@ -183,6 +193,7 @@ impl Effect {
 pub struct Processor(State);
 
 enum State {
+    Vocal(Box<VocalProcessor>),
     Filter {
         coefficients: [f64; 5],
         memory: [[f64; 2]; 2],
@@ -216,6 +227,9 @@ impl Processor {
         effect.validate()?;
         let smooth = |ms: f32| (-1.0 / (f64::from(ms) * 0.001 * f64::from(rate))).exp();
         let state = match effect {
+            Effect::Vocal { processor } => {
+                State::Vocal(Box::new(VocalProcessor::new(processor, rate)))
+            }
             Effect::HighPass { hz, q }
             | Effect::LowPass { hz, q }
             | Effect::PeakEq { hz, q, .. } => State::Filter {
@@ -253,6 +267,7 @@ impl Processor {
     pub fn process(&mut self, frame: [f64; 2]) -> [f64; 2] {
         let frame = frame.map(finite);
         match &mut self.0 {
+            State::Vocal(fx) => fx.process(frame),
             State::Filter {
                 coefficients: [b0, b1, b2, a1, a2],
                 memory,

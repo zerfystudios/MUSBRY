@@ -33,6 +33,8 @@ Choose **Create Night Drive session** on the home screen to save a playable, fou
 
 See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 
+**Laroi Preset** reconstructs the supplied seven-effect vocal chain with native stock processors. Open a track’s **FX rack → Factory chains** to load it. [Settings and effect mapping](docs/laroi-preset.md)
+
 ## First project
 
 1. Click **New project** and choose a name and location. OpenLab creates a folder with a `.openlab` extension. To reopen it, choose `Project.openlab` inside that folder.

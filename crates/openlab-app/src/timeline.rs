@@ -565,6 +565,16 @@ fn draw_grid(
                 edit = Some(request);
             }
         }
+        if let Some(name) = track.rack_name.as_deref() {
+            let label: String = name.chars().take(25).collect();
+            whole.text(
+                header.min + egui::vec2(12., 68.),
+                egui::Align2::LEFT_CENTER,
+                label,
+                FontId::monospace(9.),
+                ink,
+            );
+        }
         let fx = Rect::from_min_size(header.min + egui::vec2(11., 41.), egui::vec2(32., 22.));
         let response = ui
             .add_enabled_ui(!state.busy && track.frozen.is_none(), |ui| {
@@ -572,7 +582,10 @@ fn draw_grid(
             })
             .inner;
         if response
-            .on_hover_text(format!("Effects rack · {}", track.name))
+            .on_hover_text(format!(
+                "Effects rack · {}",
+                track.rack_name.as_deref().unwrap_or(&track.name)
+            ))
             .clicked()
         {
             if *state.selected_track != Some(track.id) {

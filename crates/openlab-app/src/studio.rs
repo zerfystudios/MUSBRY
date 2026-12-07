@@ -1379,13 +1379,15 @@ impl eframe::App for Studio {
             && let Some(dock) = self.dock
         {
             let target_height: f32 = match dock {
-                Dock::Effects => 210.,
+                Dock::Effects => 308.,
                 Dock::Pitch => 267.,
                 Dock::Plugins => 185.,
                 Dock::Clip => 170.,
             };
             egui::TopBottomPanel::bottom("clip_workbench")
-                .exact_height(target_height.min(ctx.content_rect().height() * 0.37))
+                .exact_height(target_height.min(
+                    ctx.content_rect().height() * if dock == Dock::Effects { 0.45 } else { 0.37 },
+                ))
                 .frame(
                     egui::Frame::new()
                         .fill(colors.surface)
@@ -1439,13 +1441,7 @@ impl eframe::App for Studio {
                                 if let Some(track) = project.session().tracks.iter().find(|t| {
                                     Some(t.id) == self.selected_track && t.frozen.is_none()
                                 }) {
-                                    if let Err(e) = editors::rack(
-                                        ui,
-                                        project,
-                                        track.id,
-                                        busy,
-                                        &mut self.editors,
-                                    ) {
+                                    if let Err(e) = crate::rack::show(ui, project, track.id, busy) {
                                         dock_error = Some(e);
                                     }
                                 } else {

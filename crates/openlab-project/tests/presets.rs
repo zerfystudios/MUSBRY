@@ -35,3 +35,25 @@ fn stock_chain_preserves_order_and_bypass_and_rejects_unknown_or_oversized_data(
     fs::write(&path, vec![b' '; 128 * 1024 + 1]).unwrap();
     assert!(read_preset(&path).is_err());
 }
+
+#[test]
+fn laroi_round_trips_its_name_and_vocal_processor_parameters() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Laroi Preset.olpreset");
+    let rack: Vec<_> = openlab_dsp::LAROI_PRESET
+        .iter()
+        .copied()
+        .map(|settings| Insert {
+            enabled: true,
+            settings,
+        })
+        .collect();
+    write_preset(&path, &rack).unwrap();
+    let (name, imported) = openlab_project::read_named_preset(&path).unwrap();
+    assert_eq!(name, "Laroi Preset");
+    assert_eq!(imported, rack);
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc["nodes"][3]["physical"]["private_payload"] = "unexpected".into();
+    fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    assert!(openlab_project::read_named_preset(&path).is_err());
+}

@@ -14,6 +14,10 @@ The optional large-file test runs with `cargo test --locked -p openlab-engine --
 
 Run `scripts/package-preview.ps1` after the locked Windows release build. The script requires Cargo for the local dependency and notice inventory and creates a new ZIP under target. Extract it locally and compare the three EXE files against the included SHA256SUMS.txt. Public release gates remain on the project checklist.
 
+## FX rack
+
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-fx.ps1 -Screenshot` on Windows. The test applies Laroi Preset, checks bypass and undo, exports and reloads the preset, and renders a wet WAV with its tail.
+
 ## Vocal workbench
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-vocal.ps1 -Screenshots` for the native tuning and stock rack flow. Pass local module file paths through the script's `-Plugins` array in a PowerShell session to exercise plugin import and rendering. The automated checks use generated test audio. Use separate artifact directories for each run. See [Vocal workbench validation](../docs/vocal-workbench-validation.md).

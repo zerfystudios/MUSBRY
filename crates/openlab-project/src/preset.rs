@@ -96,6 +96,10 @@ fn validate_metadata(p: &Preset) -> Result<()> {
 }
 
 pub fn read_preset(path: &Path) -> Result<Vec<Insert>> {
+    Ok(read_named_preset(path)?.1)
+}
+
+pub fn read_named_preset(path: &Path) -> Result<(String, Vec<Insert>)> {
     let mut bytes = Vec::new();
     File::open(path)?
         .take(MAX_BYTES + 1)
@@ -103,7 +107,7 @@ pub fn read_preset(path: &Path) -> Result<Vec<Insert>> {
     ensure!(bytes.len() as u64 <= MAX_BYTES, "Preset exceeds 128 KiB");
     let preset: Preset = serde_json::from_slice(&bytes)?;
     validate_metadata(&preset)?;
-    preset
+    let inserts = preset
         .nodes
         .into_iter()
         .map(|node| {
@@ -124,5 +128,6 @@ pub fn read_preset(path: &Path) -> Result<Vec<Insert>> {
                 settings,
             })
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((preset.name, inserts))
 }

@@ -8,6 +8,7 @@ mod design;
 mod editors;
 mod plugins;
 mod preferences;
+mod rack;
 mod studio;
 mod timeline;
 mod vocal;
