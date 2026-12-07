@@ -1,6 +1,8 @@
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/live-' + [Guid]::NewGuid()))
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/live-' + [Guid]::NewGuid())),
+    [int]$ProjectRate,
+    [int]$SourceRate
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -30,17 +32,18 @@ function Get-StudioForeground {
     return $foreground
 }
 
-function Click-StudioControl([string]$Name) {
+function Set-StudioMute([string]$Name, [bool]$Muted) {
     $control = Wait-Node -Window OpenLab -Name $Name
-    if (!$control.Current.IsEnabled -or $control.Current.IsOffscreen) { throw "$Name is unavailable" }
-    $bounds = $control.Current.BoundingRectangle
-    $null = Get-StudioForeground
-    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(
-        [int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))
-    Start-Sleep -Milliseconds 80
-    [LiveTransportPointer]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-    try { Start-Sleep -Milliseconds 60 }
-    finally { [LiveTransportPointer]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+    $pattern = $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    $expected = if ($Muted) { 'On' } else { 'Off' }
+    if ($pattern.Current.ToggleState.ToString() -ne $expected) {
+        $pattern.Toggle()
+    }
+    $timeout = [Diagnostics.Stopwatch]::StartNew()
+    while ($pattern.Current.ToggleState.ToString() -ne $expected) {
+        if ($timeout.ElapsedMilliseconds -gt 1500) { throw "Could not set $Name to $expected" }
+        Start-Sleep -Milliseconds 40
+    }
 }
 
 function Move-Playhead([double]$Seconds, [double]$DragFrom = -1) {
@@ -78,20 +81,29 @@ try {
     Press 'New project'
     Choose-File 'Create an OpenLab project' $project
     $null = Wait-Node -Window OpenLab -Name 'Project created'
-    $rate = [int](Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).sample_rate
+    $empty = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    if ($ProjectRate -and $ProjectRate -ne $empty.sample_rate) {
+        Stop-App
+        $empty.sample_rate = $ProjectRate
+        [IO.File]::WriteAllText($manifest, ($empty | ConvertTo-Json -Depth 10))
+        $script:app = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $manifest) -PassThru
+        $null = Wait-Node -Window OpenLab -Name 'Project opened'
+    }
+    $rate = [int]$empty.sample_rate
+    if (!$SourceRate) { $SourceRate = $rate }
     $writer = [IO.BinaryWriter]::new([IO.File]::Open($source, [IO.FileMode]::CreateNew))
     try {
-        $samples = 20 * $rate
+        $samples = 20 * $SourceRate
         $writer.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $writer.Write([int](36 + 2 * $samples))
         $writer.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $writer.Write([int]16)
-        $writer.Write([int16]1); $writer.Write([int16]1); $writer.Write($rate); $writer.Write([int](2 * $rate))
+        $writer.Write([int16]1); $writer.Write([int16]1); $writer.Write($SourceRate); $writer.Write([int](2 * $SourceRate))
         $writer.Write([int16]2); $writer.Write([int16]16)
         $writer.Write([Text.Encoding]::ASCII.GetBytes('data')); $writer.Write([int](2 * $samples))
         $tone = [IO.MemoryStream]::new()
         $sampleWriter = [IO.BinaryWriter]::new($tone)
         try {
-            for ($i = 0; $i -lt $rate; $i++) {
-                $sampleWriter.Write([int16](4500 * [Math]::Sin(2 * [Math]::PI * 440 * $i / $rate)))
+            for ($i = 0; $i -lt $SourceRate; $i++) {
+                $sampleWriter.Write([int16](4500 * [Math]::Sin(2 * [Math]::PI * 440 * $i / $SourceRate)))
             }
             $second = $tone.ToArray()
             for ($i = 0; $i -lt 20; $i++) { $writer.Write($second) }
@@ -103,6 +115,8 @@ try {
     Press 'Save'
     $null = Wait-Node -Window OpenLab -Name 'Project saved'
     $initial = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    $backingAsset = $initial.assets.PSObject.Properties[$initial.tracks[0].clips[0].asset].Value
+    if ($backingAsset.frames -ne (20 * $rate)) { throw 'The imported backing duration changed' }
     $mute = "Mute $($initial.tracks[0].name)"
 
     Press 'Play'
@@ -142,13 +156,13 @@ try {
     Start-Sleep -Milliseconds 420
     $backing = Read-Level 'Backing'
     if ($backing -lt -24) { throw 'The backing tone did not play during capture' }
-    Click-StudioControl $mute
+    Set-StudioMute $mute $true
     Start-Sleep -Milliseconds 760
     $muted = Read-Level 'Backing'
     if ($muted -gt ($backing - 10)) { throw 'Track mute did not quiet the backing during recording' }
     Press 'Mix console'
     $null = Wait-Node -Window OpenLab -Name 'Mute applies to backing playback until recording stops.'
-    Click-StudioControl $mute
+    Set-StudioMute $mute $false
     Start-Sleep -Milliseconds 360
     $restored = Read-Level 'Backing'
     if ($restored -lt ($backing - 1)) {
@@ -156,7 +170,7 @@ try {
     }
     Press 'Arrangement'
     $null = Wait-Node -Window OpenLab -Name 'Seek on timeline'
-    Click-StudioControl $mute
+    Set-StudioMute $mute $true
     Start-Sleep -Milliseconds 180
     Press 'Stop'
     $null = Wait-Node -Window OpenLab -Name 'Recording saved' -Prefix
@@ -171,7 +185,14 @@ try {
     if ([Math]::Abs($take.start / $rate - 2) -gt 0.05 -or $asset.frames -lt $rate) {
         throw 'The take is missing or misplaced'
     }
-    "Backing before mute: $backing dBFS. During mute: $muted dBFS. Captured $($asset.frames) frames."
+    $takeFile = Join-Path (Join-Path $project 'Media') "$($take.asset).wav"
+    $header = [IO.BinaryReader]::new([IO.File]::OpenRead($takeFile))
+    try {
+        $header.BaseStream.Position = 24
+        if ($header.ReadInt32() -ne $rate) { throw 'The take was not stored at the project sample rate' }
+    } finally { $header.Dispose() }
+    "Input fixture: $SourceRate Hz. Project and recorded take: $rate Hz. Captured $($asset.frames) frames."
+    "Backing before mute: $backing dBFS. During mute: $muted dBFS."
 } catch {
     Write-Host $_.ScriptStackTrace
     throw

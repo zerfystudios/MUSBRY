@@ -1,7 +1,9 @@
 use crate::{WavInfo, WavInput};
 use anyhow::{Context, Result, ensure};
-use openlab_core::{Asset, Frame, GainPoint, Note, Session, Track, TrackKind, Uuid};
-use openlab_dsp::Insert;
+use openlab_core::{
+    Asset, Frame, GainPoint, MAX_TIMELINE_FRAMES, Note, Session, Track, TrackKind, Uuid,
+};
+use openlab_dsp::{Insert, Resampler, resampled_frames};
 use std::{
     collections::{HashSet, VecDeque},
     fs::{self, File, OpenOptions},
@@ -538,10 +540,32 @@ impl AssetTarget {
             metadata.is_file() && metadata.len() <= u64::from(u32::MAX) + 8,
             "Choose a regular WAV file within the RIFF size limit"
         );
-        self.check_rate(WavInput::open(source)?.info())?;
+        let mut input = WavInput::open(source)?;
+        let info = input.info();
         let mut stage = NamedTempFile::new_in(directory)?;
-        std::io::copy(&mut file, &mut stage)?;
-        stage.flush()?;
+        if info.sample_rate == self.sample_rate {
+            std::io::copy(&mut file, &mut stage)?;
+            stage.flush()?;
+        } else {
+            let frames = resampled_frames(info.frames, info.sample_rate, self.sample_rate);
+            ensure!(
+                (1..=MAX_TIMELINE_FRAMES).contains(&frames),
+                "Converted WAV frame count is outside the timeline limit"
+            );
+            let mut writer =
+                crate::RecordingWav::from_file(stage.reopen()?, self.sample_rate, info.channels)?;
+            let mut converter = Resampler::new(info.sample_rate, self.sample_rate)?;
+            let mut buffer = [[0.; 2]; 4096];
+            let mut at = 0;
+            while at < info.frames {
+                let count = (info.frames - at).min(buffer.len() as Frame) as usize;
+                input.read_at(at, &mut buffer[..count])?;
+                converter.process(&buffer[..count], |frame| writer.write(frame))?;
+                at += count as Frame;
+            }
+            converter.finish(|frame| writer.write(frame))?;
+            writer.finish()?;
+        }
         self.inspect_path(stage.path())?;
         stage.as_file().sync_all()?;
         stage

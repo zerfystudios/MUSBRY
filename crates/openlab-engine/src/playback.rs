@@ -3,6 +3,7 @@ use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use mix::{BLOCK, Mixer};
 use openlab_core::TrackKind;
+use openlab_dsp::{Resampler, resampled_frames};
 use openlab_project::{RenderClip, RenderTrack, WavInput};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::time::Instant;
@@ -57,30 +58,25 @@ pub(super) fn play(
         .default_output_device()
         .context("No default audio output")?;
     let spec = device.default_output_config()?;
-    ensure!(
-        timeline.sample_rate == spec.sample_rate(),
-        "Audio is {} Hz and the Windows output is {} Hz. Choose a matching Windows output format.",
-        timeline.sample_rate,
-        spec.sample_rate()
-    );
+    let device_rate = spec.sample_rate();
     let mut mixer = Mixer::open(timeline)?;
     mixer.preroll(|| stop.load(Relaxed))?;
     if stop.load(Relaxed) {
         return Ok(stats.report(name(&device), &spec.config(), path));
     }
-    let (mut producer, consumer) = RingBuffer::new((mixer.rate as usize / 4).max(2 * BLOCK));
+    let (mut producer, consumer) = RingBuffer::new((device_rate as usize / 4).max(2 * BLOCK));
     let drain_ns = Arc::new(AtomicU64::new(0));
     let underrun = Arc::new(AtomicBool::new(false));
     let config = spec.config();
     let source = OutputFeed {
         consumer,
-        length: mixer.length(),
+        length: resampled_frames(mixer.length(), mixer.rate, device_rate),
         stats: Arc::clone(&stats),
         underrun: Arc::clone(&underrun),
         drain_ns: Arc::clone(&drain_ns),
     };
-    let mut ready = false;
-    refill(&mut mixer, &mut producer, &mut ready, gain)?;
+    let mut output = RateBuffer::new(mixer.rate, device_rate)?;
+    refill(&mut mixer, &mut producer, &mut output, gain)?;
     let stream = open_output(&device, &spec, source)?;
     stream.play()?;
 
@@ -88,7 +84,7 @@ pub(super) fn play(
     let mut last_frames = 0;
     let mut drain_deadline = None;
     while !stop.load(Relaxed) && !stats.failed.load(Relaxed) && !underrun.load(Relaxed) {
-        refill(&mut mixer, &mut producer, &mut ready, gain)?;
+        refill(&mut mixer, &mut producer, &mut output, gain)?;
         let frames = stats.frames.load(Relaxed);
         if frames != last_frames {
             last_frames = frames;
@@ -124,20 +120,82 @@ pub(super) fn play(
 fn refill(
     mixer: &mut Mixer,
     queue: &mut Producer<[f32; 2]>,
-    finished: &mut bool,
+    output: &mut RateBuffer,
     gain: f32,
 ) -> Result<()> {
     let mut block = [[0.0; 2]; BLOCK];
-    while !*finished && queue.slots() >= BLOCK {
-        let count = mixer.read(&mut block)?;
-        for &frame in &block[..count] {
-            // This thread is the single producer, and the callback can only free slots.
-            debug_assert!(queue.slots() > 0);
+    while queue.slots() > 0 {
+        if let Some(frame) = output.next() {
             let _ = queue.push(frame.map(|s| s * gain));
+        } else if output.finished() {
+            break;
+        } else {
+            let count = mixer.read(&mut block)?;
+            output.submit(&block[..count], count < BLOCK)?;
         }
-        *finished = count < BLOCK;
     }
     Ok(())
+}
+
+/// A worker-side block buffer that passes native-rate frames through without filtering.
+pub(super) struct RateBuffer {
+    converter: Option<Resampler>,
+    frames: Vec<[f32; 2]>,
+    next: usize,
+    finished: bool,
+}
+
+impl RateBuffer {
+    pub(super) fn new(source_rate: u32, device_rate: u32) -> Result<Self> {
+        let converter = (source_rate != device_rate)
+            .then(|| Resampler::new(source_rate, device_rate))
+            .transpose()?;
+        Ok(Self {
+            converter,
+            frames: Vec::new(),
+            next: 0,
+            finished: false,
+        })
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.frames.clear();
+        self.next = 0;
+        self.finished = false;
+        if let Some(converter) = &mut self.converter {
+            converter.reset();
+        }
+    }
+
+    pub(super) fn next(&mut self) -> Option<[f32; 2]> {
+        let frame = *self.frames.get(self.next)?;
+        self.next += 1;
+        Some(frame)
+    }
+
+    pub(super) fn finished(&self) -> bool {
+        self.finished && self.next == self.frames.len()
+    }
+
+    pub(super) fn submit(&mut self, frames: &[[f32; 2]], finish: bool) -> Result<()> {
+        debug_assert_eq!(self.next, self.frames.len());
+        self.frames.clear();
+        self.next = 0;
+        self.finished = finish;
+        if let Some(converter) = &mut self.converter {
+            let mut emit = |frame| {
+                self.frames.push(frame);
+                Ok(())
+            };
+            converter.process(frames, &mut emit)?;
+            if finish {
+                converter.finish(emit)?;
+            }
+        } else {
+            self.frames.extend_from_slice(frames);
+        }
+        Ok(())
+    }
 }
 
 struct OutputFeed {

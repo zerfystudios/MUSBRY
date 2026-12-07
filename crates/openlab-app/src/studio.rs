@@ -844,7 +844,7 @@ impl Studio {
                 name,
             },
         ));
-        self.set_status("Copying WAV into the project");
+        self.set_status("Preparing WAV for the project");
         Ok(())
     }
 

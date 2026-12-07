@@ -4,7 +4,7 @@ use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use mix::{BLOCK, Mixer};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES};
 use openlab_project::LiveTimeline;
-use playback::{OutputSource, open_output, write_frame};
+use playback::{OutputSource, RateBuffer, open_output, write_frame};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{sync::Mutex, time::Instant};
 
@@ -112,14 +112,11 @@ fn run(
     let spec = device.default_output_config()?;
     let config = spec.config();
     let rate = mix.timeline.sample_rate;
-    ensure!(
-        rate == config.sample_rate,
-        "This project is {rate} Hz. Set the Windows output to the same rate for playback."
-    );
+    let device_rate = config.sample_rate;
     let mut at = control.position.load(Relaxed).min(MAX_TIMELINE_FRAMES - 1);
     let mut mixer = Mixer::open_live(&mix, at)?;
     mixer.preroll(|| stop.load(Relaxed))?;
-    let (mut queue, consumer) = RingBuffer::new((rate as usize / 15).max(3 * BLOCK));
+    let (mut queue, consumer) = RingBuffer::new((device_rate as usize / 15).max(3 * BLOCK));
     let mut generation = 0;
     let mut block = [[0.; 2]; BLOCK];
     let mut audio = QueueWriter {
@@ -127,6 +124,12 @@ fn run(
         control: &control,
         block: &mut block,
         backing: clock.is_some(),
+        buffer: RateBuffer::new(rate, device_rate)?,
+        source_rate: u64::from(rate),
+        device_rate: u64::from(device_rate),
+        segment_start: at,
+        emitted: 0,
+        resume: false,
     };
     audio.refill(&mut mixer, &mut at, generation)?;
     if let Some(clock) = clock {
@@ -159,6 +162,10 @@ fn run(
         let rebuild =
             seek.is_some() || updated.as_ref().is_some_and(|next| !same_graph(&mix, next));
         if let Some(next) = updated {
+            ensure!(
+                next.timeline.sample_rate == rate,
+                "The project rate changed during playback"
+            );
             mix = next;
             if !rebuild {
                 mixer.update_mix(&mix);
@@ -172,8 +179,11 @@ fn run(
             control.drain_ns.store(0, Relaxed);
             drain_deadline = None;
             if seek.is_some() {
+                audio.reset(at);
                 generation += 1;
                 control.generation.store(generation, Relaxed);
+            } else {
+                audio.resume = true;
             }
         }
         audio.refill(&mut mixer, &mut at, generation)?;
@@ -230,11 +240,47 @@ struct QueueWriter<'a> {
     control: &'a Control,
     block: &'a mut [[f32; 2]; BLOCK],
     backing: bool,
+    buffer: RateBuffer,
+    source_rate: u64,
+    device_rate: u64,
+    segment_start: Frame,
+    emitted: u64,
+    resume: bool,
 }
 
 impl QueueWriter<'_> {
+    fn reset(&mut self, at: Frame) {
+        self.buffer.reset();
+        self.segment_start = at;
+        self.emitted = 0;
+        self.resume = false;
+    }
+
     fn refill(&mut self, mixer: &mut Mixer, at: &mut Frame, generation: u64) -> Result<()> {
-        while !self.control.end.load(Relaxed) && self.queue.slots() >= BLOCK {
+        while !self.control.end.load(Relaxed) && self.queue.slots() > 0 {
+            if let Some(samples) = self.buffer.next() {
+                self.emitted += 1;
+                let next_frame = if self.buffer.finished() {
+                    *at
+                } else {
+                    (self.segment_start + self.emitted * self.source_rate / self.device_rate)
+                        .min(*at)
+                };
+                let _ = self.queue.push(Packet {
+                    samples,
+                    next_frame,
+                    generation,
+                });
+                continue;
+            }
+            if self.buffer.finished() {
+                if self.resume {
+                    self.reset(*at);
+                } else {
+                    self.control.end.store(true, Relaxed);
+                    break;
+                }
+            }
             let count = mixer.read(self.block)?;
             let render = if self.backing {
                 let size = BLOCK.min((MAX_TIMELINE_FRAMES - *at) as usize);
@@ -243,17 +289,8 @@ impl QueueWriter<'_> {
             } else {
                 count
             };
-            for &samples in &self.block[..render] {
-                *at += 1;
-                let _ = self.queue.push(Packet {
-                    samples,
-                    next_frame: *at,
-                    generation,
-                });
-            }
-            if render < BLOCK {
-                self.control.end.store(true, Relaxed);
-            }
+            *at += render as Frame;
+            self.buffer.submit(&self.block[..render], render < BLOCK)?;
         }
         Ok(())
     }

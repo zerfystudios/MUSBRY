@@ -1,6 +1,41 @@
 use openlab_project::{Project, RecordingWav};
 use std::{fs, path::Path, process::Command};
 
+#[test]
+fn imports_a_lower_rate_wav_as_project_rate_media_without_mutating_the_source() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("Vocal 44k.wav");
+    let mut wav = RecordingWav::create(&source, 44_100, 1).unwrap();
+    for i in 0..4410 {
+        let sample = 0.5 * (std::f32::consts::TAU * 440. * i as f32 / 44_100.).sin();
+        wav.write([sample, 0.]).unwrap();
+    }
+    wav.finish().unwrap();
+    let original = std::fs::read(&source).unwrap();
+    let root = folder.path().join("Song.openlab");
+    let mut project = Project::create(&root, "Song".into(), 48_000).unwrap();
+    let target = project.next_asset().unwrap();
+    target.import(&source).unwrap();
+    assert!(target.import(&source).is_err());
+    let clip = project
+        .attach(target.id, "Vocal".into(), None, 800)
+        .unwrap();
+    project.save().unwrap();
+    drop(project);
+    let project = Project::open(&root.join("Project.openlab"))
+        .unwrap()
+        .project;
+    let rendered_clip = project.source_clip(clip).unwrap();
+    let input = openlab_project::WavInput::open(&rendered_clip.path).unwrap();
+    let info = input.info();
+    assert_eq!(
+        (info.sample_rate, info.channels, info.frames),
+        (48_000, 1, 4800)
+    );
+    assert_eq!((rendered_clip.start, rendered_clip.frames), (800, 4800));
+    assert_eq!(std::fs::read(source).unwrap(), original);
+}
+
 fn sample(path: &Path, rate: u32) {
     let mut wav = RecordingWav::create(path, rate, 1).unwrap();
     wav.write([0.25, 0.0]).unwrap();
@@ -48,10 +83,13 @@ fn imported_media_is_portable_and_autosave_does_not_overwrite_the_saved_manifest
 }
 
 #[test]
-fn mismatched_import_and_failed_edit_leave_the_project_unchanged() {
+fn truncated_import_and_failed_edit_leave_the_project_unchanged() {
     let folder = tempfile::TempDir::new().unwrap();
-    let source = folder.path().join("mismatch.wav");
+    let source = folder.path().join("truncated.wav");
     sample(&source, 44_100);
+    let mut contents = fs::read(&source).unwrap();
+    contents.pop();
+    fs::write(&source, contents).unwrap();
     let root = folder.path().join("Song.openlab");
     let mut project = Project::create(&root, "Song".into(), 48_000).unwrap();
     let target = project.next_asset().unwrap();

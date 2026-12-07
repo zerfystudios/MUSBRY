@@ -3,14 +3,15 @@ use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use live::RecordClock;
 use openlab_core::MAX_TIMELINE_FRAMES;
+use openlab_dsp::Resampler;
 use openlab_project::{MAX_CHANNELS, RecordingWav, validate_format};
-use rtrb::{Producer, RingBuffer};
+use rtrb::{Consumer, Producer, RingBuffer};
 use std::time::Instant;
 
 pub(super) fn record(
     path: PathBuf,
     options: CaptureOptions,
-    expected_rate: Option<u32>,
+    project_rate: Option<u32>,
     stop: Arc<AtomicBool>,
     stats: Arc<StreamStats>,
     clock: Option<Arc<RecordClock>>,
@@ -18,38 +19,44 @@ pub(super) fn record(
     let (device, spec) = input_device(options.input)?;
     let mut format = spec.config();
     format.channels = format.channels.min(MAX_CHANNELS);
+    let native_rate = format.sample_rate;
+    validate_format(native_rate, format.channels)?;
+    format.sample_rate = project_rate.unwrap_or(native_rate);
     validate_format(format.sample_rate, format.channels)?;
-    if let Some(rate) = expected_rate {
-        ensure!(
-            format.sample_rate == rate,
-            "The Windows input is {} Hz. This project needs {rate} Hz. Change the Windows input format before recording.",
-            format.sample_rate
-        );
-    }
     let target = options.duration.as_nanos() * u128::from(format.sample_rate) / 1_000_000_000;
     ensure!(
         (1..=u128::from(MAX_TIMELINE_FRAMES)).contains(&target),
         "Capture length is outside the supported RIFF WAV frame range"
     );
-    let target = target as u64;
-    let (producer, mut consumer) = RingBuffer::new(format.sample_rate as usize);
-    let stream = open_input(&device, &spec, producer, target, &stats, &stop, clock)?;
-    let mut writer = RecordingWav::create(&path, format.sample_rate, format.channels)?;
+    let length = CaptureLength {
+        input_frames: (target as u64 * u64::from(native_rate))
+            .div_ceil(u64::from(format.sample_rate)),
+        file_frames: target as u64,
+        file_rate: format.sample_rate,
+    };
+    let converter = (native_rate != format.sample_rate)
+        .then(|| Resampler::new(native_rate, format.sample_rate))
+        .transpose()?;
+    let (producer, mut consumer) = RingBuffer::new(native_rate as usize);
+    let stream = open_input(&device, &spec, producer, length, &stats, &stop, clock)?;
+    let mut output = CaptureFile {
+        writer: RecordingWav::create(&path, format.sample_rate, format.channels)?,
+        converter,
+        written: 0,
+        limit: length.file_frames,
+    };
     stream.play().with_context(|| retained_at(&path))?;
 
-    let mut written = 0;
+    let mut received = 0;
+    let mut buffer = [[0.; 2]; 4096];
     let mut last_progress = Instant::now();
     let mut checkpoint_at = Instant::now();
     let write_result = (|| -> Result<()> {
-        while written < target && !stop.load(Relaxed) && !stats.failed.load(Relaxed) {
+        while received < length.input_frames && !stop.load(Relaxed) && !stats.failed.load(Relaxed) {
             // Bound each drain so stop and checkpoint processing get time on a fast producer.
-            let before = written;
-            for _ in 0..4096 {
-                let Ok(frame) = consumer.pop() else { break };
-                writer.write(frame)?;
-                written += 1;
-            }
-            if written != before {
+            let count = output.drain(&mut consumer, &mut buffer)?;
+            received += count as u64;
+            if count > 0 {
                 last_progress = Instant::now();
             }
             ensure!(
@@ -57,10 +64,10 @@ pub(super) fn record(
                 "The audio input stopped delivering frames"
             );
             if checkpoint_at.elapsed() >= Duration::from_secs(1) {
-                writer.checkpoint()?;
+                output.writer.checkpoint()?;
                 checkpoint_at = Instant::now();
             }
-            if written < target {
+            if received < length.input_frames {
                 thread::sleep(WORKER_POLL);
             }
         }
@@ -70,14 +77,12 @@ pub(super) fn record(
     // WASAPI joins its callback thread at stream drop. The remaining complete frames are now stable.
     drop(stream);
     let result = write_result.and_then(|()| {
-        while let Ok(frame) = consumer.pop() {
-            writer.write(frame)?;
-            written += 1;
-        }
+        while output.drain(&mut consumer, &mut buffer)? > 0 {}
         Ok(())
     });
-    let finish = writer.finish();
-    result.and(finish).with_context(|| retained_at(&path))?;
+    let finish = output.finish(result.is_ok());
+    let written = result.and(finish).with_context(|| retained_at(&path))?;
+    stats.frames.store(written, Relaxed);
     if stats.failed.load(Relaxed) {
         bail!(
             "Audio input failed or the recording queue filled after {written} frames. {}",
@@ -92,18 +97,84 @@ pub(super) fn record(
     Ok(stats.report(name(&device), &format, path))
 }
 
+#[derive(Clone, Copy)]
+struct CaptureLength {
+    input_frames: u64,
+    file_frames: u64,
+    file_rate: u32,
+}
+
+struct CaptureFile {
+    writer: RecordingWav,
+    converter: Option<Resampler>,
+    written: u64,
+    limit: u64,
+}
+
+impl CaptureFile {
+    fn drain(&mut self, input: &mut Consumer<[f32; 2]>, buffer: &mut [[f32; 2]]) -> Result<usize> {
+        let mut count = 0;
+        for frame in buffer.iter_mut() {
+            let Ok(sample) = input.pop() else { break };
+            *frame = sample;
+            count += 1;
+        }
+        if count > 0 {
+            let Self {
+                writer,
+                converter,
+                written,
+                limit,
+            } = self;
+            let mut write = |frame| write_frame(writer, frame, written, *limit);
+            if let Some(converter) = converter {
+                converter.process(&buffer[..count], write)?;
+            } else {
+                for &frame in &buffer[..count] {
+                    write(frame)?;
+                }
+            }
+        }
+        Ok(count)
+    }
+
+    fn finish(mut self, flush: bool) -> Result<u64> {
+        let resampled = if flush && let Some(converter) = &mut self.converter {
+            converter
+                .finish(|frame| write_frame(&mut self.writer, frame, &mut self.written, self.limit))
+        } else {
+            Ok(())
+        };
+        let finalized = self.writer.finish();
+        resampled.and(finalized).map(|()| self.written)
+    }
+}
+
+fn write_frame(
+    writer: &mut RecordingWav,
+    frame: [f32; 2],
+    written: &mut u64,
+    limit: u64,
+) -> Result<()> {
+    if *written < limit {
+        writer.write(frame)?;
+        *written += 1;
+    }
+    Ok(())
+}
+
 fn open_input(
     device: &cpal::Device,
     spec: &cpal::SupportedStreamConfig,
     producer: Producer<[f32; 2]>,
-    target: u64,
+    length: CaptureLength,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
     clock: Option<Arc<RecordClock>>,
 ) -> Result<cpal::Stream> {
     macro_rules! stream {
         ($sample:ty) => {
-            input_stream::<$sample>(device, spec.config(), producer, target, stats, stop, clock)
+            input_stream::<$sample>(device, spec.config(), producer, length, stats, stop, clock)
         };
     }
     use cpal::SampleFormat::*;
@@ -121,7 +192,7 @@ fn input_stream<T: SizedSample>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     mut producer: Producer<[f32; 2]>,
-    target: u64,
+    length: CaptureLength,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
     clock: Option<Arc<RecordClock>>,
@@ -131,13 +202,14 @@ where
 {
     let channels = usize::from(config.channels);
     let rate = u128::from(config.sample_rate);
+    let native_rate = u64::from(config.sample_rate);
     let (stats, errors, stop) = (Arc::clone(stats), Arc::clone(stats), Arc::clone(stop));
     let mut frames = 0;
     let mut peak = 0.0_f32;
     Ok(device.build_input_stream(
         config,
         move |data: &[T], info| {
-            if stop.load(Relaxed) || stats.failed.load(Relaxed) || frames == target {
+            if stop.load(Relaxed) || stats.failed.load(Relaxed) || frames == length.input_frames {
                 return;
             }
             let timestamp = info.timestamp();
@@ -166,7 +238,7 @@ where
             for input in data
                 .chunks_exact(channels)
                 .skip(skip)
-                .take((target - frames) as usize)
+                .take((length.input_frames - frames) as usize)
             {
                 let frame = [
                     finite_sample(f32::from_sample_(input[0])),
@@ -184,7 +256,9 @@ where
             }
             stats.publish_levels(levels);
             peak = peak.max(levels[0]).max(levels[1]);
-            stats.frames.store(frames, Relaxed);
+            let file_frames =
+                (frames * u64::from(length.file_rate) / native_rate).min(length.file_frames);
+            stats.frames.store(file_frames, Relaxed);
             stats.peak_bits.store(u64::from(peak.to_bits()), Relaxed);
         },
         move |_| errors.failed.store(true, Relaxed),

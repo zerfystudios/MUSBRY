@@ -24,7 +24,8 @@
 - [x] Share block mixing between realtime and offline paths and verify sample-frame offsets in exported audio.
 - [x] Add atomic manifest replacement, edit autosaves, single-writer protection and a way to adopt readable interrupted takes.
 - [x] Verify the release build through the accessible studio controls and document the result.
-- [ ] Add audited sample-rate conversion, device and latency configuration and calibrated simultaneous playback/capture.
+- [x] Convert imported WAVs, playback and recording between supported project and device rates.
+- [ ] Independently audit conversion quality and add device and latency configuration and calibrated simultaneous playback/capture.
 - [x] Build regenerable background waveform overviews and migrate schema 1 and 2 projects to schema 3.
 - [ ] Add multiresolution sample-detail waveforms, longer fault and recovery runs and the backup policy.
 - [x] Open a two-hour 48 kHz WAV and verify a tail seek and frame-accurate export across save/reopen.

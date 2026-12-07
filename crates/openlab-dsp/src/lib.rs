@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod presets;
+mod resample;
+pub use resample::{Resampler, resampled_frames};
 mod vocal;
 pub use presets::{FACTORY_CHAINS, LAROI_PRESET};
 use vocal::VocalProcessor;

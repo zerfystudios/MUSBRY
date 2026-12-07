@@ -16,7 +16,7 @@ Run `scripts/package-preview.ps1` after the locked Windows release build. The sc
 
 ## Live transport
 
-Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-live.ps1` on Windows with matching default input and output sample rates. The test checks a ruler click and drag during playback, gain and FX edits, track creation, simultaneous microphone capture with backing, and per-take mute and unmute from the arrangement and console. It records a short local microphone fixture in its artifacts directory.
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-live.ps1` on Windows with default input and output devices. Pass `-ProjectRate 44100 -SourceRate 32000` to exercise mismatched-rate import and device I/O. The test checks a ruler click and drag during playback, gain and FX edits, track creation, simultaneous microphone capture with backing, and per-take mute and unmute from the arrangement and console. It records a short local microphone fixture in its artifacts directory.
 
 ## FX rack
 
