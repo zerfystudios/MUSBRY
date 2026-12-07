@@ -130,7 +130,7 @@ fn finish_run(
 }
 
 /// First sufficiently periodic minimum of the cumulative mean normalized difference.
-fn detect(samples: &[[f32; 2]], rate: f64, curve: &mut [f64]) -> Option<(f32, f64)> {
+pub(super) fn detect(samples: &[[f32; 2]], rate: f64, curve: &mut [f64]) -> Option<(f32, f64)> {
     let mut sum = [0.0_f64; 2];
     let mut squares = [0.0_f64; 2];
     for frame in samples {

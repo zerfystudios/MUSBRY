@@ -67,8 +67,9 @@
 - [x] Save and reload bounded, versioned stock rack presets with ordered processor identities, typed physical parameters and bypass.
 - [x] Add offline OpenTune scale correction and OpenPitch note editing, formant compensation, and dry/processed switching to a saved clip.
 - [x] Add OpenTune contour tracking with pitch-synchronous synthesis, independent retune speed, and a 100% Hard snap setting.
+- [x] Add real-time OpenTune headphone monitoring during capture, with dry takes, live monitor level and optional backing playback.
 - [x] Estimate major or natural minor key from a monophonic vocal analysis and select it when the phrase gives enough evidence.
-- [ ] Complete real-time OpenTune, OpenPitch timing and pitch contour editing, harmony, voice processing and cleanup, licensed library and search, migration wizard and authorized mappings, chord diagrams, theme import/export, layouts and shortcut customization.
+- [ ] Validate physical round-trip monitoring latency and expand live vocal routing. Complete OpenPitch timing and pitch contour editing, harmony, voice processing and cleanup, licensed library and search, migration wizard and authorized mappings, chord diagrams, theme import/export, layouts and shortcut customization.
 
 ## M5 — Mastering and creative tools
 

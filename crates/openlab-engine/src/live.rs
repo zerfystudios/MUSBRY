@@ -2,6 +2,7 @@ use super::*;
 use anyhow::ensure;
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use mix::{BLOCK, Mixer};
+use monitor::{MonitorControl, MonitorFeed, MonitorReceive, MonitorSend};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES};
 use openlab_project::LiveTimeline;
 use playback::{OutputSource, RateBuffer, open_output, write_frame};
@@ -33,17 +34,57 @@ pub struct LivePlayback {
     operation: Operation,
     control: Arc<Control>,
     record_clock: Option<Arc<RecordClock>>,
+    monitor_send: Option<MonitorSend>,
+    monitor_control: Option<Arc<MonitorControl>>,
 }
 
 impl LivePlayback {
     pub fn start(path: PathBuf, mix: LiveTimeline, at: Frame, backing: bool) -> Result<Self> {
+        Self::start_with_monitor(path, mix, at, backing, None)
+    }
+
+    pub fn start_monitored(
+        path: PathBuf,
+        mix: LiveTimeline,
+        at: Frame,
+        tuning: TuneSettings,
+        gain: f32,
+    ) -> Result<Self> {
+        ensure!(
+            (0.0..=1.0).contains(&tuning.amount)
+                && (0.0..=160.0).contains(&tuning.retune_ms)
+                && tuning.root < 12,
+            "Invalid monitoring tuning"
+        );
+        Self::start_with_monitor(path, mix, at, true, Some((tuning, gain)))
+    }
+
+    fn start_with_monitor(
+        path: PathBuf,
+        mix: LiveTimeline,
+        at: Frame,
+        backing: bool,
+        tuning: Option<(TuneSettings, f32)>,
+    ) -> Result<Self> {
+        let (monitor_send, monitor) = tuning
+            .map(|(tuning, gain)| monitor::channel(tuning, gain))
+            .unzip();
+        let monitor_control = monitor_send.as_ref().map(|send| Arc::clone(&send.control));
         let control = Arc::new(Control::default());
         control.position.store(at, Relaxed);
         let record_clock = backing.then(|| Arc::new(RecordClock::default()));
         let clock = record_clock.clone();
         let output_control = Arc::clone(&control);
         let operation = Operation::start(move |stop, stats| {
-            let result = run(path, mix, &stop, stats, output_control, clock.as_ref());
+            let result = run(
+                path,
+                mix,
+                &stop,
+                stats,
+                output_control,
+                clock.as_ref(),
+                monitor,
+            );
             if let Some(clock) = clock {
                 // An unavailable output must not prevent recording from the input.
                 let _ = clock
@@ -56,6 +97,8 @@ impl LivePlayback {
             operation,
             control,
             record_clock,
+            monitor_send,
+            monitor_control,
         })
     }
 
@@ -87,14 +130,37 @@ impl LivePlayback {
         self.operation.wait()
     }
 
-    pub fn record(&self, path: PathBuf, options: CaptureOptions, rate: u32) -> Result<Operation> {
+    pub fn record(
+        &mut self,
+        path: PathBuf,
+        options: CaptureOptions,
+        rate: u32,
+    ) -> Result<Operation> {
+        ensure!(
+            self.monitor_send.is_none() || matches!(options.input, Input::Default),
+            "Live OpenTune requires a microphone input"
+        );
         let clock = self
             .record_clock
             .clone()
             .context("Playback was not started for recording")?;
+        let route = capture::Route {
+            clock: Some(clock),
+            monitor: self.monitor_send.take(),
+        };
         Operation::start(move |stop, stats| {
-            capture::record(path, options, Some(rate), stop, stats, Some(clock))
+            capture::record(path, options, Some(rate), stop, stats, route)
         })
+    }
+
+    pub fn monitor_ready(&self) -> Option<bool> {
+        self.monitor_control.as_ref().map(|monitor| monitor.ready())
+    }
+
+    pub fn set_monitor_gain(&self, gain: f32) {
+        if let Some(monitor) = &self.monitor_control {
+            monitor.set_gain(gain);
+        }
     }
 }
 
@@ -105,6 +171,7 @@ fn run(
     stats: Arc<StreamStats>,
     control: Arc<Control>,
     clock: Option<&Arc<RecordClock>>,
+    monitor: Option<MonitorReceive>,
 ) -> Result<Report> {
     let device = cpal::default_host()
         .default_output_device()
@@ -151,6 +218,7 @@ fn run(
             stats: Arc::clone(&stats),
             // The capture worker shares this clock with the output callback.
             clock: clock.cloned(),
+            monitor: monitor.map(|pipe| pipe.at_rate(device_rate)),
         },
     )?;
     stream.play()?;
@@ -302,6 +370,7 @@ struct Feed {
     control: Arc<Control>,
     stats: Arc<StreamStats>,
     clock: Option<Arc<RecordClock>>,
+    monitor: Option<MonitorFeed>,
 }
 
 impl Feed {
@@ -339,29 +408,55 @@ impl OutputSource for Feed {
         self.stats
             .observe_block(n, ts.playback.as_nanos(), ts.callback.as_nanos());
         let generation = self.control.generation.load(Relaxed);
-        let mut levels = [0.; 2];
+        let mut levels = [0_f32; 2];
         let mut consumed = 0;
         let mut next_frame = None;
+        let mut output_levels = [0.; 2];
+        if let Some(monitor) = &mut self.monitor {
+            monitor.begin(n);
+        }
         for (index, output) in data.chunks_exact_mut(channels).enumerate() {
-            let Some(packet) = self.next_packet(generation) else {
+            let mut samples = [0.; 2];
+            if let Some(packet) = self.next_packet(generation) {
+                if let Some(clock) = &self.clock
+                    && clock.playback_ns.load(Relaxed) == 0
+                {
+                    let time = ts.playback.as_nanos() as u64 + index as u64 * 1_000_000_000 / rate;
+                    clock.playback_ns.store(time.max(1), Relaxed);
+                }
+                samples = packet.samples;
+                next_frame = Some(packet.next_frame);
+                consumed += 1;
+            } else if self.monitor.is_none() {
                 break;
-            };
-            if let Some(clock) = &self.clock
-                && clock.playback_ns.load(Relaxed) == 0
-            {
-                let time = ts.playback.as_nanos() as u64 + index as u64 * 1_000_000_000 / rate;
-                clock.playback_ns.store(time.max(1), Relaxed);
             }
-            write_frame(output, packet.samples, &mut levels);
-            next_frame = Some(packet.next_frame);
-            consumed += 1;
+            if let Some(monitor) = &mut self.monitor {
+                for (meter, sample) in levels.iter_mut().zip(samples) {
+                    *meter = (*meter).max(sample.abs().min(1.));
+                }
+                let mic = monitor.next();
+                write_frame(
+                    output,
+                    samples.map(|sample| sample + mic),
+                    &mut output_levels,
+                );
+            } else {
+                write_frame(output, samples, &mut levels);
+            }
+        }
+        if let Some(monitor) = &self.monitor {
+            monitor.finish();
         }
         if let Some(next_frame) = next_frame {
             self.control.position.store(next_frame, Relaxed);
             self.stats.frames.fetch_add(consumed, Relaxed);
         }
         self.stats.publish_levels(levels);
-        for peak in levels {
+        for peak in if self.monitor.is_some() {
+            output_levels
+        } else {
+            levels
+        } {
             self.stats
                 .peak_bits
                 .fetch_max(u64::from(peak.to_bits()), Relaxed);
@@ -411,6 +506,7 @@ mod tests {
             control: Arc::new(Control::default()),
             stats: Arc::new(StreamStats::default()),
             clock: None,
+            monitor: None,
         };
         assert_eq!(feed.next_packet(1).unwrap().next_frame, 401);
         assert!(feed.next_packet(1).is_none());

@@ -1,0 +1,455 @@
+use crate::{TuneSettings, finite_sample, melody};
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::sync::{
+    Arc,
+    atomic::{
+        AtomicBool, AtomicU32,
+        Ordering::{AcqRel, Relaxed, Release},
+    },
+};
+
+const MIN_HZ: f64 = 70.;
+const DELAY_MS: f64 = 9.5;
+
+pub(super) struct MonitorControl {
+    rate: AtomicU32,
+    input_block: AtomicU32,
+    gain: AtomicU32,
+    ready: AtomicBool,
+    overrun: AtomicBool,
+}
+
+impl MonitorControl {
+    pub fn set_gain(&self, gain: f32) {
+        self.gain
+            .store(finite_sample(gain).clamp(0., 1.).to_bits(), Relaxed);
+    }
+
+    pub fn ready(&self) -> bool {
+        self.ready.load(Relaxed)
+    }
+}
+
+pub(super) struct MonitorSend {
+    queue: Producer<f32>,
+    pub control: Arc<MonitorControl>,
+}
+
+impl MonitorSend {
+    pub fn begin(&self, rate: u32) {
+        self.control.rate.store(rate, Relaxed);
+    }
+
+    pub fn block(&self, frames: usize) {
+        self.control.input_block.store(frames as u32, Relaxed);
+    }
+
+    pub fn push(&mut self, sample: f32) {
+        // Monitoring is best-effort. A full monitor queue must never interrupt a dry take.
+        if self.queue.push(sample).is_err() {
+            self.control.overrun.store(true, Release);
+        }
+    }
+}
+
+pub(super) struct MonitorReceive {
+    queue: Consumer<f32>,
+    control: Arc<MonitorControl>,
+    tuning: TuneSettings,
+}
+
+pub(super) fn channel(tuning: TuneSettings, gain: f32) -> (MonitorSend, MonitorReceive) {
+    // Room for an unusually large hardware callback. The reader discards stale
+    // samples instead of allowing this capacity to become monitoring latency.
+    let (send, receive) = RingBuffer::new(16_384);
+    let control = Arc::new(MonitorControl {
+        rate: AtomicU32::new(0),
+        input_block: AtomicU32::new(0),
+        gain: AtomicU32::new(0),
+        ready: AtomicBool::new(false),
+        overrun: AtomicBool::new(false),
+    });
+    control.set_gain(gain);
+    (
+        MonitorSend {
+            queue: send,
+            control: Arc::clone(&control),
+        },
+        MonitorReceive {
+            queue: receive,
+            control,
+            tuning,
+        },
+    )
+}
+
+impl MonitorReceive {
+    pub fn at_rate(self, rate: u32) -> MonitorFeed {
+        let tune = LiveTune::new(rate, self.tuning);
+        MonitorFeed {
+            source: self,
+            tune,
+            output_rate: f64::from(rate),
+            step: 1.,
+            phase: 1.,
+            previous: 0.,
+            current: 0.,
+            gain: 0.,
+            target_gain: 0.,
+            primed: false,
+        }
+    }
+}
+
+pub(super) struct MonitorFeed {
+    source: MonitorReceive,
+    tune: LiveTune,
+    output_rate: f64,
+    step: f64,
+    phase: f64,
+    previous: f32,
+    current: f32,
+    gain: f32,
+    target_gain: f32,
+    primed: bool,
+}
+
+impl MonitorFeed {
+    pub fn begin(&mut self, frames: usize) {
+        let control = &self.source.control;
+        self.target_gain = f32::from_bits(control.gain.load(Relaxed));
+        let rate = f64::from(control.rate.load(Relaxed));
+        if rate == 0. {
+            return;
+        }
+        let nominal = rate / self.output_rate;
+        let needed = (frames as f64 * nominal).round().max(1.) as usize;
+        let batch = needed.max(control.input_block.load(Relaxed) as usize);
+        let slack = (rate * 0.002) as usize;
+        let target = batch + slack;
+        let mut available = self.source.queue.slots();
+        if control.overrun.swap(false, AcqRel) {
+            if let Ok(chunk) = self.source.queue.read_chunk(available) {
+                chunk.commit_all();
+            }
+            self.primed = false;
+            self.reset_interpolation();
+            return;
+        }
+        if available > target + batch {
+            let drop = available - target;
+            if let Ok(chunk) = self.source.queue.read_chunk(drop) {
+                chunk.commit_all();
+                available -= drop;
+                self.reset_interpolation();
+            }
+        }
+        // Correct small independent clock differences without growing the queue.
+        let drift = ((available as f64 - target as f64) / rate * 0.25).clamp(-0.002, 0.002);
+        self.step = nominal * (1. + drift);
+        self.primed |= available >= needed;
+    }
+
+    pub fn next(&mut self) -> f32 {
+        let mut mic = 0.;
+        if self.primed {
+            while self.phase >= 1. {
+                match self.source.queue.pop() {
+                    Ok(sample) => {
+                        self.previous = self.current;
+                        self.current = sample;
+                        self.phase -= 1.;
+                    }
+                    Err(_) => {
+                        self.primed = false;
+                        self.reset_interpolation();
+                        break;
+                    }
+                }
+            }
+            if self.primed {
+                mic = self.previous + (self.current - self.previous) * self.phase as f32;
+                self.phase += self.step;
+            }
+        }
+        // Ramp the monitor level over a few milliseconds, including toggling it off.
+        self.gain += (self.target_gain - self.gain) * self.tune.gain_rate;
+        self.tune.push(mic) * self.gain
+    }
+
+    pub fn finish(&self) {
+        if self.primed {
+            self.source.control.ready.store(true, Relaxed);
+        }
+    }
+
+    fn reset_interpolation(&mut self) {
+        self.phase = 1.;
+        self.previous = 0.;
+        self.current = 0.;
+    }
+}
+
+struct LiveTune {
+    rate: f64,
+    settings: TuneSettings,
+    delay: f64,
+    history: Vec<f32>,
+    head: usize,
+    stride: u32,
+    analysis_clock: u32,
+    smooth: [f32; 2],
+    filter: f32,
+    window: Vec<[f32; 2]>,
+    hop: usize,
+    pending: usize,
+    curve: Vec<f64>,
+    observation_rate: f64,
+    period: f64,
+    note: Option<f32>,
+    correction: f32,
+    shift: f64,
+    delay_offset: f64,
+    drift: f64,
+    voiced: bool,
+    wet: f32,
+    gain_rate: f32,
+}
+
+impl LiveTune {
+    fn new(rate: u32, settings: TuneSettings) -> Self {
+        let stride = (rate / 8000).max(1);
+        let rate = f64::from(rate);
+        let observation_rate = rate / f64::from(stride);
+        let hop = (observation_rate * 0.004).round() as usize;
+        let delay = (rate * DELAY_MS / 1000.).ceil();
+        Self {
+            rate,
+            settings,
+            delay,
+            history: vec![0.; (delay + rate / MIN_HZ).ceil() as usize + 3],
+            head: 0,
+            stride,
+            analysis_clock: 0,
+            smooth: [0.; 2],
+            filter: (1. - (-std::f64::consts::TAU * 1800. / rate).exp()) as f32,
+            window: vec![[0.; 2]; 7 * hop],
+            hop,
+            pending: 0,
+            curve: vec![0.; (observation_rate / MIN_HZ).ceil() as usize + 2],
+            observation_rate,
+            period: rate / 220.,
+            note: None,
+            correction: 0.,
+            shift: 0.,
+            delay_offset: 0.,
+            drift: 0.,
+            voiced: false,
+            wet: 0.,
+            gain_rate: (1. - (-1000. / (3. * rate)).exp()) as f32,
+        }
+    }
+
+    fn push(&mut self, sample: f32) -> f32 {
+        let sample = finite_sample(sample).clamp(-1., 1.);
+        self.history[self.head] = sample;
+        self.smooth[0] += self.filter * (sample - self.smooth[0]);
+        self.smooth[1] += self.filter * (self.smooth[0] - self.smooth[1]);
+        if self.analysis_clock == 0 {
+            let start = self.window.len() - self.hop;
+            self.window[start + self.pending] = [self.smooth[1], 0.];
+            self.pending += 1;
+            if self.pending == self.hop {
+                self.update_pitch();
+                self.window.rotate_left(self.hop);
+                self.pending = 0;
+            }
+        }
+        self.analysis_clock = (self.analysis_clock + 1) % self.stride;
+        let dry = self.read(self.delay);
+        self.wet += (f32::from(self.voiced) - self.wet) * self.gain_rate;
+        let sample = if self.wet > 1e-4 {
+            self.drift += (self.shift - self.drift) * f64::from(self.gain_rate);
+            let wet = self.tuned_sample();
+            dry + (wet - dry) * self.wet
+        } else {
+            self.drift = 0.;
+            self.shift = 0.;
+            self.delay_offset = 0.;
+            dry
+        };
+        self.head = (self.head + 1) % self.history.len();
+        sample
+    }
+
+    fn update_pitch(&mut self) {
+        let Some((midi, _)) = melody::detect(&self.window, self.observation_rate, &mut self.curve)
+        else {
+            self.voiced = false;
+            self.note = None;
+            return;
+        };
+        let tuning = self.settings;
+        let nearest = tuning.scale.target(tuning.root, midi);
+        let target = self
+            .note
+            .filter(|old| (midi - old).abs() <= (midi - nearest).abs() + 0.12)
+            .unwrap_or(nearest);
+        let shift = (target - midi) * tuning.amount;
+        let ease = if tuning.retune_ms <= 0. || self.note.is_none() {
+            1.
+        } else {
+            1. - (-(1000. * self.hop as f32 / self.observation_rate as f32) / tuning.retune_ms)
+                .exp()
+        };
+        self.correction += ease * (shift - self.correction);
+        self.note = Some(target);
+        let new_period = self.rate / (440. * 2_f64.powf((f64::from(midi) - 69.) / 12.));
+        self.period += 0.5 * (new_period - self.period);
+        self.shift = 1. - 2_f64.powf(f64::from(self.correction) / 12.);
+        self.voiced = tuning.amount > 0.;
+    }
+
+    fn tuned_sample(&mut self) -> f32 {
+        // Delay moves at the correction rate. When it wraps by one voice
+        // cycle, both read heads share the same mix at the wrap boundary.
+        // The heads use waveform samples from the past, including when pitching up.
+        let position = self.delay_position();
+        let a = self.read(self.delay + position);
+        let phase = position.abs() / self.period;
+        if phase <= 0.36 {
+            return a;
+        }
+        let b = self.read(self.delay + position - position.signum() * self.period);
+        let t = ((phase - 0.36) / 0.14) as f32;
+        let mix = 0.5 * t * t * (3. - 2. * t);
+        a + (b - a) * mix
+    }
+
+    fn delay_position(&mut self) -> f64 {
+        let half = self.period * 0.5;
+        self.delay_offset += self.drift;
+        if !(-half..half).contains(&self.delay_offset) {
+            self.delay_offset = (self.delay_offset + half).rem_euclid(self.period) - half;
+        }
+        self.delay_offset
+    }
+
+    fn read(&self, delay: f64) -> f32 {
+        let at = (self.head as f64 - delay).rem_euclid(self.history.len() as f64);
+        let i = at as usize % self.history.len();
+        let a = self.history[i];
+        let b = self.history[(i + 1) % self.history.len()];
+        a + (b - a) * (at - at.floor()) as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Scale;
+    use std::f64::consts::TAU;
+
+    fn settings(root: u8, scale: Scale) -> TuneSettings {
+        TuneSettings {
+            root,
+            scale,
+            amount: 1.,
+            retune_ms: 0.,
+            preserve_formants: true,
+        }
+    }
+
+    fn measure(samples: &[f32], rate: u32) -> f64 {
+        let edges: Vec<_> = samples
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, pair)| {
+                let (a, b) = (f64::from(pair[0]), f64::from(pair[1]));
+                (a <= 0. && b > 0.).then(|| i as f64 - a / (b - a))
+            })
+            .collect();
+        f64::from(rate) * (edges.len() - 1) as f64 / (edges.last().unwrap() - edges[0])
+    }
+
+    #[test]
+    fn live_pitch_snaps_in_both_directions_across_callback_boundaries() {
+        let rate = 48_000;
+        let mut tune = LiveTune::new(rate, settings(9, Scale::Minor));
+        let mut phase = 0.;
+        let samples: Vec<_> = (0..rate)
+            .map(|i| {
+                let hz = if i < rate / 2 { 106. } else { 448. };
+                phase += TAU * hz / f64::from(rate);
+                let raw = (0.30 * phase.sin()
+                    + 0.09 * (2. * phase).sin()
+                    + 0.035 * (3. * phase).sin()) as f32;
+                tune.push(raw)
+            })
+            .collect();
+        let low = measure(&samples[7_200..22_080], rate);
+        let high = measure(&samples[31_200..47_800], rate);
+        println!("Live hard correction: 106 to {low:.2} Hz, 448 to {high:.2} Hz");
+        assert!((low - 110.).abs() < 0.9 && (high - 440.).abs() < 1.6);
+        assert!(
+            samples
+                .iter()
+                .all(|sample| sample.is_finite() && sample.abs() < 0.6)
+        );
+    }
+
+    #[test]
+    fn live_dry_delay_is_nine_and_a_half_milliseconds_with_no_lookahead_queue() {
+        for rate in [8_000, 44_100, 48_000, 192_000] {
+            let mut tune = LiveTune::new(rate, settings(0, Scale::Chromatic));
+            let delay = (f64::from(rate) * DELAY_MS / 1000.).ceil() as usize;
+            let mut impulse = vec![0.; delay * 2];
+            impulse[0] = 0.5;
+            let result: Vec<_> = impulse
+                .into_iter()
+                .map(|sample| tune.push(sample))
+                .collect();
+            assert_eq!(result[delay], 0.5);
+            assert!(result[..delay].iter().all(|&s| s == 0.));
+        }
+    }
+
+    #[test]
+    fn monitor_feeds_mismatched_device_rates_and_recovers_from_a_stale_queue() {
+        let (mut send, receive) = channel(settings(0, Scale::Chromatic), 0.5);
+        send.begin(44_100);
+        send.block(441);
+        let mut feed = receive.at_rate(48_000);
+        let mut rendered = Vec::new();
+        for block in 0..70 {
+            for i in 0..441 {
+                let t = f64::from(block * 441 + i) / 44_100.;
+                send.push((0.32 * (TAU * 429. * t).sin()) as f32);
+            }
+            feed.begin(480);
+            rendered.extend((0..480).map(|_| feed.next()));
+            feed.finish();
+        }
+        let hz = measure(&rendered[9_000..30_000], 48_000);
+        println!("44.1-to-48 kHz monitor: 429 to {hz:.2} Hz");
+        assert!(send.control.ready());
+        assert!((hz - 440.).abs() < 1.6);
+        assert!(rendered[9_000..].iter().any(|sample| sample.abs() > 0.12));
+
+        for _ in 0..20_000 {
+            send.push(0.85);
+        }
+        send.control.set_gain(0.);
+        feed.begin(480);
+        assert!(!feed.primed);
+        for _ in 0..8_000 {
+            let _ = feed.next();
+        }
+        assert!(feed.next().abs() < 1e-5);
+        for _ in 0..441 {
+            send.push(0.);
+        }
+        feed.begin(480);
+        assert!(feed.primed);
+    }
+}

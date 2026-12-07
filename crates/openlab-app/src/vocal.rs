@@ -74,6 +74,25 @@ impl Default for Vocal {
     }
 }
 impl Vocal {
+    pub fn show_tune(&mut self) {
+        self.manual = false;
+    }
+
+    pub fn tune_settings(&self, project_key: Option<MusicalKey>) -> TuneSettings {
+        let (root, scale) = if self.key_selected {
+            (self.root, self.scale)
+        } else {
+            project_key.map_or((self.root, self.scale), project_scale)
+        };
+        TuneSettings {
+            root,
+            scale,
+            amount: self.amount / 100.,
+            retune_ms: self.retune,
+            preserve_formants: self.formants,
+        }
+    }
+
     pub fn loaded(
         &mut self,
         id: ClipKey,
@@ -116,28 +135,24 @@ impl Vocal {
         busy: bool,
         project_key: Option<MusicalKey>,
     ) -> Option<Command> {
-        let Some((id, bypass)) = clip else {
-            ui.label("Select an audio clip to tune it.");
-            return None;
-        };
         if !self.key_selected
             && let Some(key) = project_key
         {
             (self.root, self.scale) = project_scale(key);
             self.key_selected = true;
         }
-        let current = self.clip == Some(id);
+        let current = clip.is_some_and(|(id, _)| self.clip == Some(id));
         let mut command = None;
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.manual, false, "OpenTune");
             ui.selectable_value(&mut self.manual, true, "OpenPitch");
             if ui
-                .add_enabled(!busy, egui::Button::new("Analyze pitch"))
+                .add_enabled(!busy && clip.is_some(), egui::Button::new("Analyze pitch"))
                 .clicked()
             {
                 command = Some(Command::Analyze);
             }
-            if let Some(bypass) = bypass
+            if let Some((_, Some(bypass))) = clip
                 && ui
                     .add_enabled(
                         !busy,
@@ -182,9 +197,14 @@ impl Vocal {
         }
         let ready = current && !self.regions.is_empty();
         if self.manual && !ready {
+            if clip.is_none() {
+                ui.label("Select and analyze an audio clip to edit its notes.");
+            }
             return command;
         }
-        if self.manual {
+        if self.manual
+            && let Some((id, _)) = clip
+        {
             self.grid(ui, id.2, busy);
             let r = self.regions[self.selected];
             ui.horizontal(|ui| {
@@ -246,7 +266,8 @@ impl Vocal {
             ui.add_enabled(
                 !busy,
                 egui::Checkbox::new(&mut self.formants, "Preserve formants"),
-            );
+            )
+            .on_hover_text("Used when rendering a clip");
             let label = if self.manual {
                 "Render pitch edits"
             } else {
@@ -254,7 +275,12 @@ impl Vocal {
             };
             if ui
                 .add_enabled(
-                    !busy && (if self.manual { ready } else { self.amount > 0. }),
+                    !busy
+                        && (if self.manual {
+                            ready
+                        } else {
+                            clip.is_some() && self.amount > 0.
+                        }),
                     egui::Button::new(RichText::new(label).strong()),
                 )
                 .clicked()
@@ -274,13 +300,7 @@ impl Vocal {
                         },
                     )
                 } else {
-                    Command::Tune(TuneSettings {
-                        root: self.root,
-                        scale: self.scale,
-                        amount: self.amount / 100.,
-                        retune_ms: self.retune,
-                        preserve_formants: self.formants,
-                    })
+                    Command::Tune(self.tune_settings(project_key))
                 });
             }
         });

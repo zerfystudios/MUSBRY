@@ -15,6 +15,7 @@ pub use melody::extract_melody;
 mod live;
 pub use live::LivePlayback;
 mod mix;
+mod monitor;
 mod pitch;
 mod tune;
 pub use tune::{TuneSettings, render_tune};
@@ -144,12 +145,21 @@ impl Operation {
     }
 
     pub fn record(path: PathBuf, options: CaptureOptions) -> Result<Self> {
-        Self::start(move |stop, stats| capture::record(path, options, None, stop, stats, None))
+        Self::start(move |stop, stats| {
+            capture::record(path, options, None, stop, stats, capture::Route::default())
+        })
     }
 
     pub fn record_at_rate(path: PathBuf, options: CaptureOptions, rate: u32) -> Result<Self> {
         Self::start(move |stop, stats| {
-            capture::record(path, options, Some(rate), stop, stats, None)
+            capture::record(
+                path,
+                options,
+                Some(rate),
+                stop,
+                stats,
+                capture::Route::default(),
+            )
         })
     }
 

@@ -2,7 +2,8 @@ param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
     [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/live-' + [Guid]::NewGuid())),
     [int]$ProjectRate,
-    [int]$SourceRate
+    [int]$SourceRate,
+    [switch]$OpenTune
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -32,10 +33,10 @@ function Get-StudioForeground {
     return $foreground
 }
 
-function Set-StudioMute([string]$Name, [bool]$Muted) {
+function Set-StudioToggle([string]$Name, [bool]$Enabled) {
     $control = Wait-Node -Window OpenLab -Name $Name
     $pattern = $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-    $expected = if ($Muted) { 'On' } else { 'Off' }
+    $expected = if ($Enabled) { 'On' } else { 'Off' }
     if ($pattern.Current.ToggleState.ToString() -ne $expected) {
         $pattern.Toggle()
     }
@@ -73,6 +74,13 @@ function Read-Level([string]$Meter) {
     $label = (Wait-Node -Window OpenLab -Name "$Meter peak meter, left " -Prefix).Current.Name
     if ($label -match 'left (-?[\d.]+) dBFS') { return [double]$Matches[1] }
     return -120.0
+}
+
+function Enable-TestMonitoring {
+    Set-StudioToggle 'Live OpenTune' $true
+    $level = Wait-Node -Window OpenLab -Name 'Monitor level'
+    $level.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue(-36)
+    Press 'Hard snap'
 }
 
 Write-Host 'This check plays a generated backing tone and briefly records from the default input.'
@@ -151,18 +159,20 @@ try {
     Move-Playhead 2
     $null = Wait-Node -Window OpenLab -Name '00:02.' -Prefix
 
+    if ($OpenTune) { Enable-TestMonitoring }
     Press 'Record'
     $null = Wait-Node -Window OpenLab -Name 'Recording from the Windows default input'
+    if ($OpenTune) { $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active' }
     Start-Sleep -Milliseconds 420
     $backing = Read-Level 'Backing'
     if ($backing -lt -24) { throw 'The backing tone did not play during capture' }
-    Set-StudioMute $mute $true
+    Set-StudioToggle $mute $true
     Start-Sleep -Milliseconds 760
     $muted = Read-Level 'Backing'
     if ($muted -gt ($backing - 10)) { throw 'Track mute did not quiet the backing during recording' }
     Press 'Mix console'
     $null = Wait-Node -Window OpenLab -Name 'Mute applies to backing playback until recording stops.'
-    Set-StudioMute $mute $false
+    Set-StudioToggle $mute $false
     Start-Sleep -Milliseconds 360
     $restored = Read-Level 'Backing'
     if ($restored -lt ($backing - 1)) {
@@ -170,7 +180,12 @@ try {
     }
     Press 'Arrangement'
     $null = Wait-Node -Window OpenLab -Name 'Seek on timeline'
-    Set-StudioMute $mute $true
+    Set-StudioToggle $mute $true
+    if ($OpenTune) {
+        Set-StudioToggle 'Live OpenTune' $false
+        Set-StudioToggle 'Live OpenTune' $true
+        $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active'
+    }
     Start-Sleep -Milliseconds 180
     Press 'Stop'
     $null = Wait-Node -Window OpenLab -Name 'Recording saved' -Prefix
@@ -181,6 +196,7 @@ try {
         throw 'Live edits, temporary mute or recorded take were not persisted as expected'
     }
     $take = $doc.tracks[1].clips[0]
+    if ($take.processed) { throw 'The monitor effect was incorrectly printed into the take' }
     $asset = $doc.assets.PSObject.Properties[$take.asset].Value
     if ([Math]::Abs($take.start / $rate - 2) -gt 0.05 -or $asset.frames -lt $rate) {
         throw 'The take is missing or misplaced'
@@ -193,6 +209,25 @@ try {
     } finally { $header.Dispose() }
     "Input fixture: $SourceRate Hz. Project and recorded take: $rate Hz. Captured $($asset.frames) frames."
     "Backing before mute: $backing dBFS. During mute: $muted dBFS."
+    if ($OpenTune) {
+        $emptyPath = Join-Path $dir 'Monitor Only.openlab'
+        Press 'New project'
+        Choose-File 'Create an OpenLab project' $emptyPath
+        $null = Wait-Node -Window OpenLab -Name 'Project created'
+        Enable-TestMonitoring
+        Press 'Record'
+        $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active'
+        Start-Sleep -Milliseconds 450
+        Press 'Stop'
+        $null = Wait-Node -Window OpenLab -Name 'Recording saved' -Prefix
+        Press 'Save'
+        $null = Wait-Node -Window OpenLab -Name 'Project saved'
+        $song = Get-Content -LiteralPath (Join-Path $emptyPath 'Project.openlab') -Raw | ConvertFrom-Json
+        if ($song.tracks.Count -ne 1 -or $song.tracks[0].clips.Count -ne 1 -or $song.tracks[0].clips[0].processed) {
+            throw 'Recording without backing did not produce a single dry clip'
+        }
+        Write-Output 'Live OpenTune passed with backing and on an empty arrangement'
+    }
 } catch {
     Write-Host $_.ScriptStackTrace
     throw

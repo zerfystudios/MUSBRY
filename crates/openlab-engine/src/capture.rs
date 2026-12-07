@@ -2,11 +2,18 @@ use super::*;
 use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use live::RecordClock;
+use monitor::MonitorSend;
 use openlab_core::MAX_TIMELINE_FRAMES;
 use openlab_dsp::Resampler;
 use openlab_project::{MAX_CHANNELS, RecordingWav, validate_format};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::time::Instant;
+
+#[derive(Default)]
+pub(super) struct Route {
+    pub clock: Option<Arc<RecordClock>>,
+    pub monitor: Option<MonitorSend>,
+}
 
 pub(super) fn record(
     path: PathBuf,
@@ -14,7 +21,7 @@ pub(super) fn record(
     project_rate: Option<u32>,
     stop: Arc<AtomicBool>,
     stats: Arc<StreamStats>,
-    clock: Option<Arc<RecordClock>>,
+    route: Route,
 ) -> Result<Report> {
     let (device, spec) = input_device(options.input)?;
     let mut format = spec.config();
@@ -38,7 +45,7 @@ pub(super) fn record(
         .then(|| Resampler::new(native_rate, format.sample_rate))
         .transpose()?;
     let (producer, mut consumer) = RingBuffer::new(native_rate as usize);
-    let stream = open_input(&device, &spec, producer, length, &stats, &stop, clock)?;
+    let stream = open_input(&device, &spec, producer, length, &stats, &stop, route)?;
     let mut output = CaptureFile {
         writer: RecordingWav::create(&path, format.sample_rate, format.channels)?,
         converter,
@@ -170,11 +177,11 @@ fn open_input(
     length: CaptureLength,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
-    clock: Option<Arc<RecordClock>>,
+    route: Route,
 ) -> Result<cpal::Stream> {
     macro_rules! stream {
         ($sample:ty) => {
-            input_stream::<$sample>(device, spec.config(), producer, length, stats, stop, clock)
+            input_stream::<$sample>(device, spec.config(), producer, length, stats, stop, route)
         };
     }
     use cpal::SampleFormat::*;
@@ -195,7 +202,7 @@ fn input_stream<T: SizedSample>(
     length: CaptureLength,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
-    clock: Option<Arc<RecordClock>>,
+    Route { clock, mut monitor }: Route,
 ) -> Result<cpal::Stream>
 where
     f32: FromSample<T>,
@@ -204,6 +211,9 @@ where
     let rate = u128::from(config.sample_rate);
     let native_rate = u64::from(config.sample_rate);
     let (stats, errors, stop) = (Arc::clone(stats), Arc::clone(stats), Arc::clone(stop));
+    if let Some(sender) = &monitor {
+        sender.begin(config.sample_rate);
+    }
     let mut frames = 0;
     let mut peak = 0.0_f32;
     Ok(device.build_input_stream(
@@ -215,6 +225,9 @@ where
             let timestamp = info.timestamp();
             let time = timestamp.capture.as_nanos();
             let block = data.len() / channels;
+            if let Some(sender) = &monitor {
+                sender.block(block);
+            }
             let skip = if frames == 0
                 && let Some(clock) = &clock
             {
@@ -249,6 +262,11 @@ where
                 if producer.push(frame).is_err() {
                     stats.failed.store(true, Relaxed);
                     break;
+                }
+                if let Some(sender) = &mut monitor {
+                    // The monitored microphone uses input channel one. The WAV still
+                    // receives the original channels from the independent capture queue.
+                    sender.push(frame[0]);
                 }
                 levels[0] = levels[0].max(frame[0].abs());
                 levels[1] = levels[1].max(frame[1].abs());

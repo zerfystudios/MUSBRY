@@ -49,6 +49,8 @@ pub struct Studio {
     meter: [f32; 2],
     backing_meter: [f32; 2],
     record_mutes: HashSet<Uuid>,
+    monitor_enabled: bool,
+    monitor_db: f32,
     recent: Vec<PathBuf>,
     dock: Option<Dock>,
     vocal: crate::vocal::Vocal,
@@ -206,6 +208,8 @@ impl Studio {
             meter: [0.; 2],
             backing_meter: [0.; 2],
             record_mutes: HashSet::new(),
+            monitor_enabled: false,
+            monitor_db: -12.,
             recent: crate::preferences::recent(),
             dock: None,
             vocal: crate::vocal::Vocal::default(),
@@ -228,6 +232,8 @@ impl Studio {
         self.page = Page::Arrange;
         self.dock = None;
         self.vocal = crate::vocal::Vocal::default();
+        self.monitor_enabled = false;
+        self.monitor_db = -12.;
         self.master = Master::default();
         self.waves = Waveforms::default();
         self.selected_section = None;
@@ -817,7 +823,16 @@ impl Studio {
                     duration,
                     input: Input::Default,
                 };
-                let backing = if self.cursor < project.session().end() {
+                let mut backing = if self.monitor_enabled {
+                    let mix = project.live_timeline(&self.record_mutes)?;
+                    Some(LivePlayback::start_monitored(
+                        project.root().to_owned(),
+                        mix,
+                        self.cursor,
+                        self.vocal.tune_settings(project.session().key),
+                        monitor_gain(self.monitor_db),
+                    )?)
+                } else if self.cursor < project.session().end() {
                     let mix = project.live_timeline(&self.record_mutes)?;
                     Some(LivePlayback::start(
                         project.root().to_owned(),
@@ -828,7 +843,7 @@ impl Studio {
                 } else {
                     None
                 };
-                let op = if let Some(backing) = &backing {
+                let op = if let Some(backing) = &mut backing {
                     backing.record(target.path, options, rate)?
                 } else {
                     Operation::record_at_rate(target.path, options, rate)?
@@ -1366,6 +1381,10 @@ impl eframe::App for Studio {
         let recording = matches!(self.job, Some(Job::Record(..)));
         let editing_blocked = busy && !playing;
         let mix_blocked = editing_blocked && !recording;
+        let live_monitor = match &self.job {
+            Some(Job::Record(_, _, Some(playback))) => playback.monitor_ready(),
+            _ => None,
+        };
         let starting_bpm = self
             .project
             .as_ref()
@@ -1715,6 +1734,27 @@ impl eframe::App for Studio {
                             .clicked()
                         {
                             action = Some(Action::Export);
+                        }
+                        let monitor = ui.add_enabled(
+                            !busy || live_monitor.is_some(),
+                            egui::Checkbox::new(&mut self.monitor_enabled, "Live OpenTune"),
+                        ).on_hover_text("Hear input channel 1 through OpenTune while recording. Use headphones. The take stays dry.");
+                        if monitor.changed() && self.monitor_enabled && !recording {
+                            self.vocal.show_tune();
+                            self.dock = Some(Dock::Pitch);
+                        }
+                        if self.monitor_enabled {
+                            let level = ui.add_enabled(
+                                !busy || live_monitor.is_some(),
+                                egui::DragValue::new(&mut self.monitor_db)
+                                    .range(-48.0..=0.)
+                                    .fixed_decimals(0)
+                                    .suffix(" dB monitor"),
+                            );
+                            ui.ctx().accesskit_node_builder(level.id, |node| node.set_label("Monitor level"));
+                            if live_monitor == Some(true) {
+                                ui.label(RichText::new("Live OpenTune active").color(colors.accent));
+                            }
                         }
                         let zoom = ui.label("Zoom");
                         ui.add(
@@ -2088,6 +2128,13 @@ impl eframe::App for Studio {
         {
             self.fail(error);
         }
+        if let Some(Job::Record(_, _, Some(playback))) = &self.job {
+            playback.set_monitor_gain(if self.monitor_enabled {
+                monitor_gain(self.monitor_db)
+            } else {
+                0.
+            });
+        }
         if let Some(project) = &self.project
             && (Some(project.session().revision) != previous_revision
                 || previous_mutes.is_some_and(|mutes| mutes != self.record_mutes))
@@ -2099,6 +2146,10 @@ impl eframe::App for Studio {
             }
         }
     }
+}
+
+fn monitor_gain(db: f32) -> f32 {
+    10.0_f32.powf(db / 20.)
 }
 
 pub(crate) fn panel(ui: &egui::Ui) -> egui::Frame {
