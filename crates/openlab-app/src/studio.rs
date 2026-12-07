@@ -70,7 +70,7 @@ enum Measurement {
 
 enum Job {
     PitchScan(
-        JoinHandle<Result<Vec<openlab_engine::PitchRegion>>>,
+        JoinHandle<Result<openlab_engine::PitchAnalysis>>,
         crate::vocal::ClipKey,
     ),
     Processed(
@@ -264,7 +264,7 @@ impl Studio {
                         Command::Analyze => {
                             self.job = Some(Job::PitchScan(
                                 worker.spawn(move || {
-                                    openlab_engine::analyze_pitch(&source, rate, || false)
+                                    openlab_engine::analyze_vocal_pitch(&source, rate, || false)
                                 })?,
                                 key,
                             ));
@@ -847,11 +847,14 @@ impl Studio {
     fn complete(&mut self, job: Job) -> Result<()> {
         match job {
             Job::PitchScan(job, id) => {
-                let notes = job
+                let analysis = job
                     .join()
                     .map_err(|_| anyhow::anyhow!("Pitch analysis worker stopped"))??;
-                self.set_status(format!("Pitch analysis complete · {} regions", notes.len()));
-                self.vocal.loaded(id, notes);
+                let count = analysis.regions.len();
+                let result = self.vocal.loaded(id, analysis);
+                self.set_status(format!(
+                    "Pitch analysis complete · {count} regions · {result}"
+                ));
             }
             Job::Processed(job, id, target, name) => {
                 job.join()

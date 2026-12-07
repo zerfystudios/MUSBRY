@@ -20,4 +20,4 @@ Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-fx
 
 ## Vocal workbench
 
-Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-vocal.ps1 -Screenshots` for the native tuning and stock rack flow. Pass local module file paths through the script's `-Plugins` array in a PowerShell session to exercise plugin import and rendering. The automated checks use generated test audio. Use separate artifact directories for each run. See [Vocal workbench validation](../docs/vocal-workbench-validation.md).
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-vocal.ps1 -Screenshots` for the native tuning and stock rack flow. Pass local module file paths through the script's `-Plugins` array in a PowerShell session to exercise plugin import and rendering. Pass `-IdentifyKey` to verify that a generated vocal-like phrase selects F major in OpenTune. The default short fixture checks that key analysis leaves Chromatic selected when the vocal gives too little evidence. Use separate artifact directories for each run. See [Vocal workbench validation](../docs/vocal-workbench-validation.md).

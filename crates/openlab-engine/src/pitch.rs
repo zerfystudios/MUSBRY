@@ -10,19 +10,26 @@ pub struct PitchRegion {
     pub end: Frame,
     pub midi: f32,
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scale {
     Chromatic,
     Major,
     Minor,
 }
 impl Scale {
-    pub fn target(self, key: u8, pitch: f32) -> f32 {
-        let degrees: &[i32] = match self {
-            Self::Chromatic => return pitch.round(),
+    pub(crate) fn intervals(self) -> &'static [i32] {
+        match self {
+            Self::Chromatic => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
             Self::Major => &[0, 2, 4, 5, 7, 9, 11],
             Self::Minor => &[0, 2, 3, 5, 7, 8, 10],
-        };
+        }
+    }
+
+    pub fn target(self, key: u8, pitch: f32) -> f32 {
+        if self == Self::Chromatic {
+            return pitch.round();
+        }
+        let degrees = self.intervals();
         let center = pitch.round() as i32;
         ((center - 3)..=(center + 3))
             .filter(|n| degrees.contains(&(n - i32::from(key)).rem_euclid(12)))
@@ -45,6 +52,21 @@ pub struct PitchSettings {
     pub preserve_formants: bool,
 }
 pub const MAX_SECONDS: Frame = 120;
+
+pub struct PitchAnalysis {
+    pub regions: Vec<PitchRegion>,
+    pub key: Option<crate::VocalKey>,
+}
+
+pub fn analyze_vocal_pitch(
+    clip: &RenderClip,
+    rate: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<PitchAnalysis> {
+    let regions = analyze_pitch(clip, rate, cancelled)?;
+    let key = crate::key::estimate(&regions, rate);
+    Ok(PitchAnalysis { regions, key })
+}
 
 pub fn analyze_pitch(
     clip: &RenderClip,

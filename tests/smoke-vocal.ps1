@@ -2,6 +2,7 @@ param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
     [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/vocal-' + [Guid]::NewGuid())),
     [string[]]$Plugins = @(),
+    [switch]$IdentifyKey,
     [switch]$Screenshots
 )
 $ErrorActionPreference = 'Stop'
@@ -43,7 +44,9 @@ function Capture([string]$Name) {
 function Source-Wav([string]$Path, [int]$Rate) {
     $writer = [IO.BinaryWriter]::new([IO.File]::Open($Path,[IO.FileMode]::CreateNew))
     try {
-        $length = [int](2*$Rate)
+        $notes = @(65,67,69,70,72,74,70,69,67,72,76,65,65)
+        $noteFrames = [int]($Rate*0.25)
+        $length = if ($IdentifyKey) {[int]($notes.Count*$noteFrames)} else {[int](2*$Rate)}
         $writer.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $writer.Write([int](36+2*$length))
         $writer.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '));$writer.Write([int]16)
         $writer.Write([int16]1);$writer.Write([int16]1);$writer.Write($Rate)
@@ -51,7 +54,10 @@ function Source-Wav([string]$Path, [int]$Rate) {
         $writer.Write([Text.Encoding]::ASCII.GetBytes('data'));$writer.Write([int](2*$length))
         for ($i=0;$i -lt $length;$i++) {
             $t=$i/$Rate
-            $hz = if ($t -lt 0.68) { 429 } elseif ($t -gt 0.83 -and $t -lt 1.48) { 339 } else { 0 }
+            $hz = if ($IdentifyKey) {
+                $note = $notes[[int][Math]::Floor($i/$noteFrames)]
+                if (($i % $noteFrames) -lt $noteFrames*0.86) {440*[Math]::Pow(2,($note-69-0.17)/12)} else {0}
+            } elseif ($t -lt 0.68) { 429 } elseif ($t -gt 0.83 -and $t -lt 1.48) { 339 } else { 0 }
             $phase = 2*[Math]::PI*$hz*$t
             $writer.Write([int16](7000*[Math]::Sin($phase)+1900*[Math]::Sin(2*$phase)))
         }
@@ -71,7 +77,14 @@ try {
     $null = Wait-Node -Window OpenLab -Name 'WAV imported'
     Press 'Vocal pitch'
     Press 'Analyze pitch'
-    $null = Wait-Node -Window OpenLab -Name 'Pitch analysis complete' -Prefix
+    $analysis = Wait-Node -Window OpenLab -Name 'Pitch analysis complete' -Prefix
+    if ($IdentifyKey) {
+        if ($analysis.Current.Name -notmatch 'Estimated vocal key F major') {throw "Inferred an unexpected key: $($analysis.Current.Name)"}
+        $null = Wait-Node -Window OpenLab -Name 'Using F major'
+    } else {
+        if ($analysis.Current.Name -notmatch 'Key unclear') {throw 'Two notes should leave the current key unchanged'}
+        $null = Wait-Node -Window OpenLab -Name 'Using Chromatic'
+    }
     Capture 'open-tune'
     Press 'Apply vocal tuning'
     $null = Wait-Node -Window OpenLab -Name 'OpenTune rendered to clip'

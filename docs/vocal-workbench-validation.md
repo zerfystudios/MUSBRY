@@ -12,6 +12,10 @@ Project schema 4 adds an optional processed asset and frame offset to clips. The
 
 Eight factory racks combine existing OpenLab filters, equalizer, compressor, saturation and delay. They load as a single undo step and can be saved as portable rack presets.
 
+## Vocal key detection
+
+**Analyze pitch** uses the selected clip’s sustained pitch regions to estimate a major or natural minor key. It compares a duration-weighted pitch-class histogram with major and minor key profiles and gives some weight to phrase endings. It leaves the current OpenTune setting when the phrase is too short, has too few distinct notes, or gives similar scores for multiple keys. The selected root and scale appear in OpenTune and remain editable. **Apply vocal tuning** still renders the correction as a separate step. [Key-finding profiles and correlation](https://rnhart.net/articles/key-finding/)
+
 ## Third-party effect support
 
 The Plugins dock imports an installed Windows x64 VST3 or CLAP module into a local catalog. The worker probes module lifecycle outside the studio process. A different isolated render then processes the selected clip at the module's default settings, with a 30-second bound. It publishes owned audio only after the worker succeeds. The current host supports compatible stereo effects, with mono clips duplicated into a stereo source. The result retains the input duration.

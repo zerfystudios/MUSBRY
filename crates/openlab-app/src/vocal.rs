@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use openlab_core::{Frame, Uuid};
-use openlab_engine::{PitchEdit, PitchRegion, PitchSettings, Scale};
+use openlab_engine::{PitchAnalysis, PitchEdit, PitchRegion, PitchSettings, Scale, VocalKey};
 
 const NOTES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -8,6 +8,14 @@ const NOTES: [&str; 12] = [
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ClipKey(pub Uuid, pub Frame, pub Frame);
+
+fn key_name(root: u8, scale: Scale) -> String {
+    match scale {
+        Scale::Chromatic => "Chromatic".into(),
+        Scale::Major => format!("{} major", NOTES[usize::from(root)]),
+        Scale::Minor => format!("{} minor", NOTES[usize::from(root)]),
+    }
+}
 
 pub enum Command {
     Analyze,
@@ -46,12 +54,22 @@ impl Default for Vocal {
     }
 }
 impl Vocal {
-    pub fn loaded(&mut self, id: ClipKey, regions: Vec<PitchRegion>) {
+    pub fn loaded(&mut self, id: ClipKey, analysis: PitchAnalysis) -> String {
+        let PitchAnalysis { regions, key } = analysis;
         self.clip = Some(id);
         self.offsets = vec![0.; regions.len()];
         self.regions = regions;
         self.selected = 0;
         self.drag = None;
+        if let Some(VocalKey { root, scale }) = key {
+            self.root = root;
+            self.scale = scale;
+            format!("Estimated vocal key {}", key_name(root, scale))
+        } else if self.regions.is_empty() {
+            "No sustained pitched notes found".into()
+        } else {
+            "Key unclear. Kept your current setting".into()
+        }
     }
 
     pub fn ui(
@@ -260,10 +278,8 @@ impl Vocal {
                             });
                             ui.add_space(8.);
                             ui.label(
-                                RichText::new("ROOT NOTE")
-                                    .monospace()
-                                    .small()
-                                    .color(crate::MUTED),
+                                RichText::new(format!("Using {}", key_name(self.root, self.scale)))
+                                    .strong(),
                             );
                             ui.add_enabled_ui(self.scale != Scale::Chromatic, |ui| {
                                 let mut key =

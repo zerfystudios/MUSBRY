@@ -4,12 +4,17 @@ mod analysis;
 pub use analysis::{MixMetrics, analyze_reference, analyze_timeline};
 mod capture;
 mod instrument;
+mod key;
+pub use key::VocalKey;
 mod melody;
 pub use melody::extract_melody;
 mod mix;
 mod pitch;
 mod playback;
-pub use pitch::{PitchEdit, PitchRegion, PitchSettings, Scale, analyze_pitch, render_pitch};
+pub use pitch::{
+    PitchAnalysis, PitchEdit, PitchRegion, PitchSettings, Scale, analyze_pitch,
+    analyze_vocal_pitch, render_pitch,
+};
 
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait};

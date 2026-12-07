@@ -1,5 +1,8 @@
-use openlab_engine::{PitchEdit, PitchSettings, Scale, analyze_pitch, export_wav, render_pitch};
-use openlab_project::{Project, RecordingWav, WavInput};
+use openlab_engine::{
+    PitchEdit, PitchSettings, Scale, VocalKey, analyze_pitch, analyze_vocal_pitch, export_wav,
+    render_pitch,
+};
+use openlab_project::{Project, RecordingWav, RenderClip, WavInput};
 use std::{f64::consts::TAU, path::Path};
 
 fn frequency(path: &Path, start: u64, n: usize) -> f64 {
@@ -111,5 +114,65 @@ fn pitch_correction_and_manual_shift_change_audio_and_keep_frame_alignment() {
             .processed
             .unwrap()
             .bypass
+    );
+}
+
+#[test]
+fn analyzes_only_the_selected_wav_range_and_detects_minor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Trimmed phrase.wav");
+    let rate = 48_000;
+    let mut writer = RecordingWav::create(&path, rate, 1).unwrap();
+    let mut write_note = |midi: u8, ms: u64| {
+        let hz = 440. * 2_f64.powf((f64::from(midi) - 69.18) / 12.);
+        let count = u64::from(rate) * ms / 1000;
+        for frame in 0..count {
+            let phase = TAU * hz * frame as f64 / f64::from(rate);
+            let sample = (0.25 * phase.sin() + 0.05 * (2. * phase).sin()) as f32;
+            writer.write([sample, 0.]).unwrap();
+        }
+        for _ in 0..1440 {
+            writer.write([0.; 2]).unwrap();
+        }
+        count + 1440
+    };
+    let trim = write_note(61, 700);
+    let notes = [
+        (74, 300),
+        (76, 150),
+        (77, 240),
+        (79, 170),
+        (81, 260),
+        (82, 120),
+        (81, 180),
+        (79, 160),
+        (77, 130),
+        (76, 160),
+        (72, 90),
+        (74, 610),
+    ];
+    let frames = notes
+        .into_iter()
+        .map(|(midi, ms)| write_note(midi, ms))
+        .sum();
+    writer.finish().unwrap();
+    let clip = RenderClip {
+        path,
+        start: 6000,
+        frames,
+        source_start: trim,
+        source_frames: trim + frames,
+        fade_in: 0,
+        fade_out: 0,
+        channels: 1,
+    };
+    let analysis = analyze_vocal_pitch(&clip, rate, || false).unwrap();
+    assert_eq!(analysis.regions.first().unwrap().midi.round(), 74.);
+    assert_eq!(
+        analysis.key,
+        Some(VocalKey {
+            root: 2,
+            scale: Scale::Minor
+        })
     );
 }
