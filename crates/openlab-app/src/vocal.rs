@@ -91,16 +91,13 @@ impl Vocal {
             }
         });
         if self.manual {
-            ui.label(
-                "Select a detected note to shift its pitch. Each edit keeps its original timing.",
-            );
-        } else {
-            ui.label("Snap a single vocal or instrument to a scale. Applies to the selected clip.");
+            ui.label("Select or drag a note to change its pitch.");
         }
         if current && self.regions.is_empty() {
             ui.label("No sustained pitched notes found.");
         }
-        if !current || self.regions.is_empty() {
+        let ready = current && !self.regions.is_empty();
+        if self.manual && !ready {
             return command;
         }
         if self.manual {
@@ -131,27 +128,7 @@ impl Vocal {
                 }
             });
         } else {
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("pitch_root")
-                    .selected_text(NOTES[usize::from(self.root)])
-                    .show_ui(ui, |ui| {
-                        for (i, n) in NOTES.iter().enumerate() {
-                            ui.selectable_value(&mut self.root, i as u8, *n);
-                        }
-                    });
-                egui::ComboBox::from_id_salt("pitch_scale")
-                    .selected_text(format!("{:?}", self.scale))
-                    .show_ui(ui, |ui| {
-                        for scale in [Scale::Chromatic, Scale::Major, Scale::Minor] {
-                            ui.selectable_value(&mut self.scale, scale, format!("{scale:?}"));
-                        }
-                    });
-                ui.add(
-                    egui::Slider::new(&mut self.amount, 0.0..=100.0)
-                        .suffix("%")
-                        .text("Correction"),
-                );
-            });
+            self.tune_surface(ui, busy);
         }
         ui.horizontal_wrapped(|ui| {
             ui.add(
@@ -166,7 +143,10 @@ impl Vocal {
                 "Apply vocal tuning"
             };
             if ui
-                .add_enabled(!busy, egui::Button::new(RichText::new(label).strong()))
+                .add_enabled(
+                    !busy && ready,
+                    egui::Button::new(RichText::new(label).strong()),
+                )
                 .clicked()
             {
                 let edits = self
@@ -194,6 +174,137 @@ impl Vocal {
             }
         });
         command
+    }
+
+    fn tune_surface(&mut self, ui: &mut egui::Ui, busy: bool) {
+        let size = ui.available_width().min(720.);
+        let offset = ((ui.available_width() - size) / 2.).max(0.);
+        ui.horizontal(|ui| {
+            ui.add_space(offset);
+            crate::studio::panel(ui).show(ui, |ui| {
+                ui.set_width((size - 22.).max(300.));
+                ui.add_enabled_ui(!busy, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(158.);
+                            ui.label(RichText::new("OpenTune").size(22.).strong());
+                            ui.label(RichText::new("Vocal correction").color(crate::MUTED));
+                            ui.add_space(14.);
+                            ui.label(
+                                RichText::new("CORRECTION")
+                                    .monospace()
+                                    .small()
+                                    .color(crate::MUTED),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut self.amount)
+                                    .range(0.0..=100.0)
+                                    .speed(0.5)
+                                    .fixed_decimals(0)
+                                    .suffix("%"),
+                            );
+                        });
+                        let ink = ui.visuals().widgets.active.bg_stroke.color;
+                        let (dial, response) =
+                            ui.allocate_exact_size(Vec2::splat(111.), egui::Sense::drag());
+                        if response.dragged() {
+                            self.amount =
+                                (self.amount - response.drag_delta().y * 1.05).clamp(0., 100.);
+                        }
+                        response.on_hover_text(
+                            "Drag up or down to set how strongly notes move toward the scale",
+                        );
+                        let p = ui.painter_at(dial);
+                        let center = dial.center();
+                        let polar = |angle: f32, radius: f32| {
+                            center + egui::vec2(angle.cos(), angle.sin()) * radius
+                        };
+                        for i in 0..=36 {
+                            let angle = std::f32::consts::PI * (0.75 + i as f32 / 24.);
+                            p.line_segment(
+                                [polar(angle, 48.), polar(angle, 52.)],
+                                Stroke::new(
+                                    2.0_f32,
+                                    if i as f32 <= self.amount * 0.36 {
+                                        ink
+                                    } else {
+                                        ui.visuals().widgets.inactive.bg_stroke.color
+                                    },
+                                ),
+                            );
+                        }
+                        p.circle_filled(center, 40., ui.visuals().widgets.inactive.bg_fill);
+                        p.text(
+                            center,
+                            egui::Align2::CENTER_CENTER,
+                            format!("{:.0}%", self.amount),
+                            egui::FontId::monospace(22.),
+                            Color32::WHITE,
+                        );
+                        ui.add_space(18.);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Scale").strong());
+                                egui::ComboBox::from_id_salt("pitch_scale")
+                                    .selected_text(format!("{:?}", self.scale))
+                                    .show_ui(ui, |ui| {
+                                        for scale in [Scale::Chromatic, Scale::Major, Scale::Minor]
+                                        {
+                                            ui.selectable_value(
+                                                &mut self.scale,
+                                                scale,
+                                                format!("{scale:?}"),
+                                            );
+                                        }
+                                    });
+                            });
+                            ui.add_space(8.);
+                            ui.label(
+                                RichText::new("ROOT NOTE")
+                                    .monospace()
+                                    .small()
+                                    .color(crate::MUTED),
+                            );
+                            ui.add_enabled_ui(self.scale != Scale::Chromatic, |ui| {
+                                let mut key =
+                                    |ui: &mut egui::Ui, index: usize, accidental: bool| {
+                                        let button = egui::Button::new(NOTES[index])
+                                            .selected(index == usize::from(self.root))
+                                            .min_size(Vec2::new(30.0, 22.0));
+                                        let button =
+                                            if accidental && index != usize::from(self.root) {
+                                                button.fill(ui.visuals().extreme_bg_color)
+                                            } else {
+                                                button
+                                            };
+                                        if ui.add(button).clicked() {
+                                            self.root = index as u8;
+                                        }
+                                    };
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.horizontal(|ui| {
+                                    ui.add_space(17.0);
+                                    for index in
+                                        [Some(1), Some(3), None, Some(6), Some(8), Some(10)]
+                                    {
+                                        if let Some(index) = index {
+                                            key(ui, index, true);
+                                        } else {
+                                            ui.add_space(30.0);
+                                        }
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    for index in [0, 2, 4, 5, 7, 9, 11] {
+                                        key(ui, index, false);
+                                    }
+                                });
+                            });
+                        });
+                    });
+                });
+            });
+        });
     }
 
     fn grid(&mut self, ui: &mut egui::Ui, frames: Frame, busy: bool) {

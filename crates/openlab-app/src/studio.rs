@@ -1,12 +1,12 @@
 use crate::{
-    CANVAS, ERROR, MUTED, RECORDING,
+    ERROR, MUTED,
     design::{self, HomeAction, Theme},
     editors, mark, timeline,
     waveforms::Waveforms,
     workspaces::{self, Master, MasterAction, Page},
 };
 use anyhow::{Context, Result, ensure};
-use eframe::egui::{self, RichText, Stroke, Vec2};
+use eframe::egui::{self, RichText, Stroke};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Track, TrackKind, Uuid};
 use openlab_engine::{CaptureOptions, ExportReport, Input, Operation, default_format, export_wav};
 use openlab_engine::{MixMetrics, analyze_reference, analyze_timeline, export_wav_with_gain};
@@ -32,6 +32,7 @@ pub struct Studio {
     selected_track: Option<Uuid>,
     selected_clip: Option<Uuid>,
     zoom: f32,
+    bars: bool,
     drag: Option<timeline::ClipDrag>,
     editors: editors::Editors,
     page: Page,
@@ -52,6 +53,7 @@ enum Dock {
     Effects,
     Pitch,
     Plugins,
+    Clip,
 }
 
 struct Take {
@@ -129,6 +131,7 @@ enum Action {
     Undo,
     Redo,
     MidiImport,
+    Dropped(PathBuf),
     MidiExport,
     Freeze(Uuid),
     Thaw(Uuid),
@@ -146,7 +149,8 @@ impl Studio {
             cursor: 0,
             selected_track: None,
             selected_clip: None,
-            zoom: 84.0,
+            zoom: 48.0,
+            bars: true,
             drag: None,
             editors: editors::Editors::default(),
             page: Page::Arrange,
@@ -627,25 +631,29 @@ impl Studio {
                     self.import(path)?;
                 }
             }
+            Action::Dropped(path) => {
+                let extension = path
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or_default();
+                if extension.eq_ignore_ascii_case("wav") {
+                    self.import(path)?;
+                } else if extension.eq_ignore_ascii_case("mid")
+                    || extension.eq_ignore_ascii_case("midi")
+                {
+                    self.import_midi(path)?;
+                } else {
+                    anyhow::bail!("Choose a WAV or Standard MIDI File");
+                }
+            }
             Action::MidiImport => {
-                let project = self
-                    .project
-                    .as_ref()
-                    .context("Create or open a project first")?;
                 if let Some(path) = FileDialog::new()
                     .set_parent(frame)
                     .set_title("Import MIDI")
                     .add_filter("Standard MIDI File", &["mid", "midi"])
                     .pick_file()
                 {
-                    let rate = project.session().sample_rate;
-                    let start = self.cursor;
-                    self.job = Some(Job::MidiImport(
-                        thread::Builder::new()
-                            .name("openlab-midi-import".into())
-                            .spawn(move || openlab_midi::import(&path, rate, start))?,
-                    ));
-                    self.set_status("Reading MIDI notes");
+                    self.import_midi(path)?;
                 }
             }
             Action::MidiExport => {
@@ -754,6 +762,23 @@ impl Studio {
             }
             Action::Stop => unreachable!(),
         }
+        Ok(())
+    }
+
+    fn import_midi(&mut self, path: PathBuf) -> Result<()> {
+        let rate = self
+            .project
+            .as_ref()
+            .context("Create or open a project first")?
+            .session()
+            .sample_rate;
+        let start = self.cursor;
+        self.job = Some(Job::MidiImport(
+            thread::Builder::new()
+                .name("openlab-midi-import".into())
+                .spawn(move || openlab_midi::import(&path, rate, start))?,
+        ));
+        self.set_status("Reading MIDI notes");
         Ok(())
     }
 
@@ -1038,20 +1063,39 @@ impl eframe::App for Studio {
             action = Some(if busy { Action::Stop } else { Action::Play });
         }
         egui::TopBottomPanel::top("studio_header")
-            .frame(egui::Frame::new().fill(colors.surface).inner_margin(12.0))
+            .frame(
+                egui::Frame::new()
+                    .fill(colors.surface)
+                    .inner_margin(egui::Margin::symmetric(10, 3)),
+            )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    mark(ui);
-                    ui.label(RichText::new("OpenLab").size(21.0).strong());
-                    ui.separator();
-                    if let Some(project) = &self.project {
-                        let suffix = if project.is_dirty() { " *" } else { "" };
-                        ui.label(
-                            RichText::new(format!("{}{suffix}", project.session().name)).strong(),
-                        );
+                let (bar, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 37.),
+                    egui::Sense::hover(),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(bar)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        mark(ui);
+                        ui.label(RichText::new("OpenLab").size(19.0).strong());
+                    },
+                );
+                if let Some(project) = &self.project {
+                    let title = if project.is_dirty() {
+                        format!("{} *", project.session().name)
                     } else {
-                        ui.label(RichText::new("Music without limits.").color(MUTED));
-                    }
+                        project.session().name.clone()
+                    };
+                    let width = (bar.width() - 450.).clamp(108., 290.);
+                    ui.put(
+                        egui::Rect::from_center_size(bar.center(), egui::vec2(width, bar.height())),
+                        egui::Label::new(RichText::new(title).strong()).truncate(),
+                    )
+                    .on_hover_text(&project.session().name);
+                }
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.menu_button("Theme", |ui| {
                             for (theme, name) in design::THEMES {
@@ -1103,44 +1147,63 @@ impl eframe::App for Studio {
         if let Some(project) = &mut self.project {
             let has_audio = project.session().end() > 0;
             let rate = project.session().sample_rate;
+            egui::TopBottomPanel::top("transport_center")
+                .frame(egui::Frame::new().fill(colors.canvas).inner_margin(egui::Margin::symmetric(10, 5)))
+                .show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let (bar, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 36.0), egui::Sense::hover(),
+                    );
+                    let middle = egui::Rect::from_center_size(bar.center(), egui::vec2(259.0, bar.height()));
+                    let left = egui::Rect::from_min_max(bar.min, egui::pos2(middle.left() - 8.0, bar.bottom()));
+                    let right = egui::Rect::from_min_max(egui::pos2(middle.right() + 8.0, bar.top()), bar.max);
+                    let row = |rect| egui::UiBuilder::new().max_rect(rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center));
+                    ui.scope_builder(row(left), |ui| {
+                        if ui.selectable_label(self.bars, "Bars").clicked() {
+                            self.bars = !self.bars;
+                        }
+                        if self.bars {
+                            ui.add(egui::DragValue::new(&mut self.editors.bpm).range(40..=240).suffix(" BPM grid"))
+                                .on_hover_text("Ruler and MIDI editor grid tempo. Existing audio and notes keep their timing.");
+                            ui.label(RichText::new("4 / 4").monospace().color(MUTED));
+                        } else {
+                            ui.label(RichText::new("Time ruler").color(MUTED));
+                        }
+                    });
+                    ui.scope_builder(row(middle), |ui| {
+                        use crate::design::TransportIcon::*;
+                        let recording = matches!(self.job, Some(Job::Record(..)));
+                        let playing = matches!(self.job, Some(Job::Audition(..) | Job::Play(..)));
+                        egui::Frame::new().fill(colors.surface).corner_radius(10)
+                            .inner_margin(egui::Margin::symmetric(5, 4)).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    if design::transport(ui, Rewind, !busy, false) { self.cursor = 0; }
+                                    if design::transport(ui, Play, !busy && has_audio, playing) { action = Some(Action::Play); }
+                                    if design::transport(ui, Stop, recording || playing, false) { action = Some(Action::Stop); }
+                                    if design::transport(ui, Record, !busy, recording) { action = Some(Action::Record); }
+                                    ui.label(RichText::new(timeline::time_label(cursor, rate))
+                                        .monospace().color(colors.accent).size(17.0));
+                                });
+                            });
+                    });
+                    ui.scope_builder(
+                        egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)),
+                        |ui| {
+                            if ui.selectable_label(self.page == Page::Master, "Mastering").clicked() {
+                                self.page = Page::Master;
+                            }
+                            if right.width() > 160.0 {
+                                ui.label(RichText::new(format!("{:.1} kHz", f64::from(rate) / 1000.0))
+                                    .monospace().color(MUTED));
+                            }
+                        }
+                    );
+                });
             egui::TopBottomPanel::top("transport")
-                .frame(egui::Frame::new().fill(colors.canvas).inner_margin(10.0))
+                .frame(egui::Frame::new().fill(colors.surface).inner_margin(egui::Margin::symmetric(10,4)))
                 .show(ctx, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        if ui.add_enabled(!busy, egui::Button::new("Rewind")).clicked() {
-                            self.cursor = 0;
-                        }
-                        if ui
-                            .add_enabled(!busy && has_audio, egui::Button::new("Play"))
-                            .clicked()
-                        {
-                            action = Some(Action::Play);
-                        }
-                        if ui
-                            .add_enabled(
-                                matches!(
-                                    self.job,
-                                    Some(Job::Audition(..) | Job::Record(..) | Job::Play(..))
-                                ),
-                                egui::Button::new("Stop"),
-                            )
-                            .clicked()
-                        {
-                            action = Some(Action::Stop);
-                        }
-                        let record = egui::Button::new(RichText::new("Record").color(CANVAS))
-                            .fill(RECORDING)
-                            .min_size(Vec2::new(66.0, 24.0));
-                        if ui.add_enabled(!busy, record).clicked() {
-                            action = Some(Action::Record);
-                        }
-                        ui.label(
-                            RichText::new(timeline::time_label(cursor, rate))
-                                .monospace()
-                                .color(colors.accent)
-                                .size(20.0),
-                        );
-                        ui.separator();
                         ui.add_enabled_ui(!busy, |ui| {
                             ui.menu_button("Add track", |ui| {
                                 for (label, kind) in [
@@ -1225,10 +1288,50 @@ impl eframe::App for Studio {
                     });
                 });
         }
+        let mut dock_error = None;
+        if self.editors.rack {
+            self.dock = Some(Dock::Effects);
+            self.editors.rack = false;
+        }
         egui::TopBottomPanel::bottom("status")
-            .frame(egui::Frame::new().fill(colors.surface).inner_margin(10.0))
+            .frame(
+                egui::Frame::new()
+                    .fill(colors.surface)
+                    .inner_margin(egui::Margin::symmetric(10, 6)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    if self.project.is_some() {
+                        for (tool, label) in [
+                            (Dock::Effects, "FX rack"),
+                            (Dock::Pitch, "Vocal pitch"),
+                            (Dock::Plugins, "Plugins"),
+                            (Dock::Clip, "Clip controls"),
+                        ] {
+                            if ui
+                                .selectable_label(self.dock == Some(tool), label)
+                                .clicked()
+                            {
+                                self.dock = if self.dock == Some(tool) {
+                                    None
+                                } else {
+                                    Some(tool)
+                                };
+                            }
+                        }
+                        ui.separator();
+                        for (target, name) in [
+                            (Page::Arrange, "Arrangement"),
+                            (Page::Console, "Mix console"),
+                            (Page::Songbook, "Songbook"),
+                        ] {
+                            if ui.selectable_label(self.page == target, name).clicked() {
+                                self.page = target;
+                            }
+                        }
+                        ui.separator();
+                    }
+
                     if self.project.is_some() {
                         ui.label(
                             RichText::new(if matches!(self.job, Some(Job::Record(..))) {
@@ -1243,11 +1346,15 @@ impl eframe::App for Studio {
                         crate::console::meter(ui, self.meter, 102.);
                         ui.separator();
                     }
-                    ui.label(RichText::new(&self.status).color(if self.error {
-                        ERROR
-                    } else {
-                        MUTED
-                    }));
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.status).color(if self.error {
+                            ERROR
+                        } else {
+                            MUTED
+                        }))
+                        .truncate(),
+                    )
+                    .on_hover_text(&self.status);
                     if matches!(self.job, Some(Job::Melody(..)))
                         && ui.button("Cancel extraction").clicked()
                     {
@@ -1268,97 +1375,14 @@ impl eframe::App for Studio {
                     }
                 });
             });
-        if let Some(project) = &self.project {
-            let nav = |ui: &mut egui::Ui, page: &mut Page| {
-                for (target, name) in [
-                    (Page::Arrange, "Arrangement"),
-                    (Page::Console, "Mix console"),
-                    (Page::Songbook, "Songbook"),
-                    (Page::Master, "Mastering"),
-                ] {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(name).strong())
-                                .selected(*page == target)
-                                .min_size(Vec2::new(112., 29.)),
-                        )
-                        .clicked()
-                    {
-                        *page = target;
-                    }
-                }
-            };
-            if ctx.content_rect().width() >= 940.0 {
-                egui::SidePanel::left("workspace_navigation")
-                    .resizable(false)
-                    .exact_width(156.0)
-                    .frame(egui::Frame::new().fill(colors.surface).inner_margin(12.))
-                    .show(ctx, |ui| {
-                        design::caption(ui, "WORKSPACE");
-                        ui.add_space(8.);
-                        nav(ui, &mut self.page);
-                        ui.add_space(22.);
-                        ui.separator();
-                        ui.add_space(8.);
-                        design::caption(ui, "SONG SECTIONS");
-                        ui.add_space(4.);
-                        egui::ScrollArea::vertical()
-                            .max_height(ui.available_height() * 0.50)
-                            .show(ui, |ui| {
-                                for section in &project.session().sections {
-                                    if ui
-                                        .add_enabled(
-                                            !busy,
-                                            egui::Button::new(&section.title)
-                                                .frame(false)
-                                                .truncate(),
-                                        )
-                                        .on_hover_text(timeline::time_label(
-                                            section.frame,
-                                            project.session().sample_rate,
-                                        ))
-                                        .clicked()
-                                    {
-                                        self.cursor = section.frame;
-                                        self.selected_section = Some(section.frame);
-                                    }
-                                }
-                                if project.session().sections.is_empty()
-                                    && ui.button("Add in Songbook").clicked()
-                                {
-                                    self.page = Page::Songbook;
-                                }
-                            });
-                        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{:.1} kHz   /   Stereo",
-                                    project.session().sample_rate as f64 / 1000.
-                                ))
-                                .monospace()
-                                .size(11.)
-                                .color(MUTED),
-                            );
-                            design::caption(ui, "PROJECT FORMAT");
-                        });
-                    });
-            } else {
-                egui::TopBottomPanel::top("workspace_tabs").show(ctx, |ui| {
-                    ui.horizontal(|ui| nav(ui, &mut self.page));
-                });
-            }
-        }
-        let mut dock_error = None;
-        if self.editors.rack {
-            self.dock = Some(Dock::Effects);
-            self.editors.rack = false;
-        }
-        if let Some(project) = &mut self.project {
-            let target_height: f32 = match self.dock {
-                None => 34.,
-                Some(Dock::Effects) => 210.,
-                Some(Dock::Pitch) => 267.,
-                Some(Dock::Plugins) => 185.,
+        if let Some(project) = &mut self.project
+            && let Some(dock) = self.dock
+        {
+            let target_height: f32 = match dock {
+                Dock::Effects => 210.,
+                Dock::Pitch => 267.,
+                Dock::Plugins => 185.,
+                Dock::Clip => 170.,
             };
             egui::TopBottomPanel::bottom("clip_workbench")
                 .exact_height(target_height.min(ctx.content_rect().height() * 0.37))
@@ -1369,21 +1393,15 @@ impl eframe::App for Studio {
                 )
                 .show(ctx, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        for (tool, label) in [
-                            (Dock::Effects, "FX rack"),
-                            (Dock::Pitch, "Vocal pitch"),
-                            (Dock::Plugins, "Plugins"),
-                        ] {
-                            if ui
-                                .selectable_label(self.dock == Some(tool), label)
-                                .clicked()
-                            {
-                                self.dock = if self.dock == Some(tool) {
-                                    None
-                                } else {
-                                    Some(tool)
-                                };
-                            }
+                        let title = match dock {
+                            Dock::Effects => "Effects",
+                            Dock::Pitch => "Vocal tools",
+                            Dock::Plugins => "External plugins",
+                            Dock::Clip => "Clip and track",
+                        };
+                        ui.label(RichText::new(title).strong());
+                        if ui.button("Close panel").clicked() {
+                            self.dock = None;
                         }
                         if let Some(track) = project
                             .session()
@@ -1412,48 +1430,65 @@ impl eframe::App for Studio {
                                 c.processed.map(|p| p.bypass),
                             )
                         });
-                    if let Some(dock) = self.dock {
-                        ui.separator();
-                        egui::ScrollArea::vertical()
-                            .id_salt(("dock_body", dock))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| match dock {
-                                Dock::Effects => {
-                                    if let Some(track) = project.session().tracks.iter().find(|t| {
-                                        Some(t.id) == self.selected_track && t.frozen.is_none()
-                                    }) {
-                                        if let Err(e) = editors::rack(
-                                            ui,
-                                            project,
-                                            track.id,
-                                            busy,
-                                            &mut self.editors,
-                                        ) {
-                                            dock_error = Some(e);
-                                        }
-                                    } else {
-                                        ui.label("Select an unfrozen track to edit its rack.");
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt(("dock_body", dock))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| match dock {
+                            Dock::Effects => {
+                                if let Some(track) = project.session().tracks.iter().find(|t| {
+                                    Some(t.id) == self.selected_track && t.frozen.is_none()
+                                }) {
+                                    if let Err(e) = editors::rack(
+                                        ui,
+                                        project,
+                                        track.id,
+                                        busy,
+                                        &mut self.editors,
+                                    ) {
+                                        dock_error = Some(e);
                                     }
+                                } else {
+                                    ui.label("Select an unfrozen track to edit its rack.");
                                 }
-                                Dock::Pitch => {
-                                    if let Some(c) = self.vocal.ui(ui, clip, busy) {
-                                        action = Some(Action::Vocal(c));
-                                    }
+                            }
+                            Dock::Pitch => {
+                                if let Some(c) = self.vocal.ui(ui, clip, busy) {
+                                    action = Some(Action::Vocal(c));
                                 }
-                                Dock::Plugins => {
-                                    if let Some(c) = self.plugins.ui(ui, clip.is_some(), busy) {
-                                        action = Some(Action::Plugin(c));
-                                    }
+                            }
+                            Dock::Clip => {
+                                let state = timeline::Selection {
+                                    cursor: self.cursor,
+                                    busy,
+                                    track: self.selected_track,
+                                    clip: &mut self.selected_clip,
+                                };
+                                if let Err(e) =
+                                    timeline::inspector(ui, project, state, &mut self.editors)
+                                {
+                                    dock_error = Some(e);
                                 }
-                            });
-                    }
+                            }
+                            Dock::Plugins => {
+                                if let Some(c) = self.plugins.ui(ui, clip.is_some(), busy) {
+                                    action = Some(Action::Plugin(c));
+                                }
+                            }
+                        });
                 });
         }
         if let Some(error) = dock_error {
             self.fail(error);
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(18.0))
+            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(
+                if self.project.is_some() && self.page == Page::Arrange {
+                    0.0
+                } else {
+                    18.0
+                },
+            ))
             .show(ctx, |ui| {
                 if let Some(project) = &mut self.project {
                     match self.page {
@@ -1501,6 +1536,7 @@ impl eframe::App for Studio {
                                 cursor: &mut self.cursor,
                                 live_cursor: cursor,
                                 zoom: self.zoom,
+                                grid_bpm: self.bars.then_some(self.editors.bpm),
                                 busy,
                                 selected_track: &mut self.selected_track,
                                 selected_clip: &mut self.selected_clip,
@@ -1508,10 +1544,10 @@ impl eframe::App for Studio {
                                 waveforms: &mut self.waves,
                                 colors,
                             };
-                            if let Err(error) =
-                                timeline::arrangement(ui, project, state, &mut self.editors)
-                            {
-                                self.fail(error);
+                            match timeline::arrangement(ui, project, state, &mut self.editors) {
+                                Ok(true) => action = Some(Action::Import),
+                                Ok(false) => {}
+                                Err(e) => self.fail(e),
                             }
                         }
                     }
@@ -1527,9 +1563,8 @@ impl eframe::App for Studio {
                 if let Some(files) = ui.input(|input| {
                     (!busy && self.project.is_some()).then(|| input.raw.dropped_files.clone())
                 }) && let Some(path) = files.into_iter().find_map(|file| file.path)
-                    && let Err(error) = self.import(path)
                 {
-                    self.fail(error);
+                    action = Some(Action::Dropped(path));
                 }
             });
         if let Some(project) = &mut self.project

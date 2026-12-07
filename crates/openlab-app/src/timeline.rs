@@ -4,14 +4,16 @@ use eframe::egui::{self, Color32, FontId, Rect, RichText, Stroke};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES, TrackKind, Uuid};
 use openlab_project::Project;
 
-const HEAD: f32 = 190.0;
-const RULER: f32 = 32.0;
-const ROW: f32 = 58.0;
+const HEAD: f32 = 220.0;
+const RULER: f32 = 34.0;
+const DROP_HEIGHT: f32 = 70.;
+const ROW: f32 = 75.0;
 
 pub struct View<'a> {
     pub cursor: &'a mut Frame,
     pub live_cursor: Frame,
     pub zoom: f32,
+    pub grid_bpm: Option<u32>,
     pub busy: bool,
     pub selected_track: &'a mut Option<Uuid>,
     pub selected_clip: &'a mut Option<Uuid>,
@@ -51,46 +53,44 @@ pub fn arrangement(
     project: &mut Project,
     mut state: View<'_>,
     editors: &mut Editors,
-) -> Result<()> {
-    let session = project.session();
+) -> Result<bool> {
     let mut edit = None;
-    let rate = session.sample_rate;
-    ui.horizontal(|ui| {
-        crate::design::title(ui, "Timeline");
-        ui.separator();
-        ui.label(
-            RichText::new(format!(
-                "{} tracks  /  {:.1} kHz",
-                session.tracks.len(),
-                rate as f64 / 1000.0
-            ))
-            .monospace()
-            .size(12.0)
-            .color(MUTED),
-        );
-    });
-    ui.add_space(6.0);
-    if session.tracks.is_empty() {
-        ui.label(RichText::new("Record or import a WAV to add your first clip.").color(MUTED));
-        return Ok(());
-    }
-
-    let height = (ui.available_height() - 140.0).max(55.0);
-    ui.push_id(session.id, |ui| {
+    let mut import = false;
+    ui.push_id(project.session().id, |ui| {
         egui::ScrollArea::both()
             .auto_shrink([false, false])
-            .max_height(height)
             .show(ui, |ui| {
-                edit = draw_grid(ui, project, &mut state, editors);
+                (edit, import) = draw_grid(ui, project, &mut state, editors);
             });
     });
-    ui.add_space(6.0);
+    if let Some(edit) = edit {
+        apply(project, edit, state.selected_clip)?;
+    }
+    Ok(import)
+}
+
+pub struct Selection<'a> {
+    pub cursor: Frame,
+    pub busy: bool,
+    pub track: Option<Uuid>,
+    pub clip: &'a mut Option<Uuid>,
+}
+
+pub fn inspector(
+    ui: &mut egui::Ui,
+    project: &mut Project,
+    state: Selection<'_>,
+    editors: &mut Editors,
+) -> Result<()> {
+    let session = project.session();
+    let rate = session.sample_rate;
+    let mut edit = None;
     panel(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if let Some(track) = session
             .tracks
             .iter()
-            .find(|track| Some(track.id) == *state.selected_track)
+            .find(|track| Some(track.id) == state.track)
         {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&track.name).strong());
@@ -220,11 +220,7 @@ pub fn arrangement(
                     });
                 }
             });
-            if let Some(clip) = track
-                .clips
-                .iter()
-                .find(|clip| Some(clip.id) == *state.selected_clip)
-            {
+            if let Some(clip) = track.clips.iter().find(|clip| Some(clip.id) == *state.clip) {
                 let asset = &session.assets[&clip.asset];
                 let length = clip.frames(asset);
                 if let Some(p) = clip.processed {
@@ -237,7 +233,7 @@ pub fn arrangement(
                         .color(BLUE),
                     );
                 }
-                let inside = *state.cursor > clip.start && *state.cursor < clip.start + length;
+                let inside = state.cursor > clip.start && state.cursor < clip.start + length;
                 let editable = !state.busy && track.frozen.is_none();
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!(
@@ -247,12 +243,12 @@ pub fn arrangement(
                     ));
                     if ui
                         .add_enabled(
-                            editable && *state.cursor <= MAX_TIMELINE_FRAMES - length,
+                            editable && state.cursor <= MAX_TIMELINE_FRAMES - length,
                             egui::Button::new("Move to playhead"),
                         )
                         .clicked()
                     {
-                        edit = Some(Edit::Move(clip.id, *state.cursor));
+                        edit = Some(Edit::Move(clip.id, state.cursor));
                     }
                     if ui
                         .add_enabled(
@@ -261,7 +257,7 @@ pub fn arrangement(
                         )
                         .clicked()
                     {
-                        edit = Some(Edit::Split(clip.id, *state.cursor));
+                        edit = Some(Edit::Split(clip.id, state.cursor));
                     }
                     if clip.take.is_some()
                         && clip.audible()
@@ -277,14 +273,14 @@ pub fn arrangement(
                                 .add_enabled(inside, egui::Button::new("Trim start to playhead"))
                                 .clicked()
                             {
-                                edit = Some(Edit::Trim(clip.id, *state.cursor, true));
+                                edit = Some(Edit::Trim(clip.id, state.cursor, true));
                                 ui.close();
                             }
                             if ui
                                 .add_enabled(inside, egui::Button::new("Trim end to playhead"))
                                 .clicked()
                             {
-                                edit = Some(Edit::Trim(clip.id, *state.cursor, false));
+                                edit = Some(Edit::Trim(clip.id, state.cursor, false));
                                 ui.close();
                             }
                             let fade = (Frame::from(rate) / 50).min(length);
@@ -343,7 +339,7 @@ pub fn arrangement(
         }
     });
     if let Some(edit) = edit {
-        apply(project, edit, &mut state)?;
+        apply(project, edit, state.clip)?;
     }
     Ok(())
 }
@@ -353,21 +349,26 @@ fn draw_grid(
     project: &Project,
     state: &mut View<'_>,
     editors: &mut Editors,
-) -> Option<Edit> {
+) -> (Option<Edit>, bool) {
     let session = project.session();
     let rate = f64::from(session.sample_rate);
     let points_per_frame = f64::from(state.zoom) / rate;
-    let right_margin = state.zoom * 3.0;
-    let content_frames = session.end().max(state.live_cursor);
+    let content_frames = session.end().max(state.live_cursor).max(*state.cursor);
     let width = ui
         .available_width()
-        .max(HEAD + right_margin + (content_frames as f64 * points_per_frame) as f32);
+        .max(HEAD + 18.0 * state.zoom)
+        .max(HEAD + state.zoom * 3. + (content_frames as f64 * points_per_frame) as f32);
     let rows = session.tracks.len() as f32;
-    let (area, _) =
-        ui.allocate_exact_size(egui::vec2(width, RULER + ROW * rows), egui::Sense::hover());
+    let height = ui.available_height().max(RULER + ROW * rows + DROP_HEIGHT);
+    let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let colors = state.colors;
     let start = area.left() + HEAD;
-    let painter = ui.painter_at(area);
+    let whole = ui.painter_at(area);
+    let viewport = whole.clip_rect();
+    let pinned_left = viewport.left().max(area.left());
+    let header_x = pinned_left + HEAD;
+    let visible = Rect::from_min_max(egui::pos2(header_x, viewport.top()), viewport.max);
+    let painter = whole.with_clip_rect(visible);
     let x_of = |frame: Frame| start + (frame as f64 * points_per_frame) as f32;
     let frame_of = |x: f32| {
         (((x - start).max(0.0) as f64 / points_per_frame).round() as Frame).min(MAX_TIMELINE_FRAMES)
@@ -377,7 +378,7 @@ fn draw_grid(
         egui::pos2(area.right(), area.top() + RULER),
     );
     let response = ui.interact(
-        ruler,
+        ruler.intersect(visible),
         ui.id().with("ruler"),
         if state.busy {
             egui::Sense::hover()
@@ -385,52 +386,107 @@ fn draw_grid(
             egui::Sense::click()
         },
     );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, !state.busy, "Seek on timeline")
+    });
     if response.clicked()
-        && let Some(position) = response.interact_pointer_pos()
+        && let Some(pos) = response.interact_pointer_pos()
     {
-        *state.cursor = frame_of(position.x);
+        *state.cursor = frame_of(pos.x);
     }
     let mut edit = None;
-    let visible = painter.clip_rect();
-    painter.rect_filled(area, 0, colors.canvas);
-    painter.rect_filled(
-        Rect::from_min_max(area.min, ruler.right_bottom()),
+    whole.rect_filled(area, 0, colors.canvas);
+    whole.rect_filled(
+        Rect::from_min_max(egui::pos2(pinned_left, area.top()), ruler.right_bottom()),
         0,
         colors.surface,
     );
-    painter.text(
-        area.min + egui::vec2(14., RULER * 0.5),
-        egui::Align2::LEFT_CENTER,
-        "TRACKS",
-        FontId::monospace(11.),
+    let left_panel = Rect::from_min_max(
+        egui::pos2(pinned_left, area.top() + RULER),
+        egui::pos2(header_x, area.bottom()),
+    );
+    whole.rect_filled(left_panel, 0, colors.surface.gamma_multiply(0.70));
+    ui.put(
+        Rect::from_min_size(
+            egui::pos2(pinned_left + 12., area.top()),
+            egui::vec2(110., RULER),
+        ),
+        egui::Label::new(RichText::new("Timeline").size(13.).strong()),
+    );
+    whole.text(
+        egui::pos2(header_x - 13., ruler.center().y),
+        egui::Align2::RIGHT_CENTER,
+        if session.tracks.len() == 1 {
+            "1 TRACK".to_owned()
+        } else {
+            format!("{} TRACKS", session.tracks.len())
+        },
+        FontId::monospace(10.),
         MUTED,
     );
-    if state.zoom >= 64.0 {
-        let step = Frame::from(session.sample_rate) / 2;
-        for ix in frame_of(visible.left()) / step..=frame_of(visible.right()) / step {
-            if ix % 2 == 1 {
+    for (index, track) in session.tracks.iter().enumerate() {
+        let top = area.top() + RULER + ROW * index as f32;
+        let tint = if Some(track.id) == *state.selected_track {
+            crate::design::lane_ink(index).gamma_multiply(0.12)
+        } else {
+            colors
+                .surface
+                .gamma_multiply(if index % 2 == 0 { 0.32 } else { 0.15 })
+        };
+        painter.rect_filled(
+            Rect::from_min_max(egui::pos2(start, top), egui::pos2(area.right(), top + ROW)),
+            0,
+            tint,
+        );
+    }
+    let (interval, minor_div) = match state.grid_bpm {
+        Some(bpm) => (240.0 / f64::from(bpm), 4),
+        None => (if state.zoom < 30. { 5.0 } else { 1.0 }, 2),
+    };
+    let spacing = interval * f64::from(state.zoom);
+    let step = if spacing < 46. {
+        (46. / spacing).ceil() as u64
+    } else {
+        1
+    };
+    let first = (frame_of(visible.left()) as f64 / (rate * interval)).floor() as u64;
+    let last = (frame_of(visible.right()) as f64 / (rate * interval)).ceil() as u64;
+    let shown_first = first / step * step;
+    let grid_bottom = (area.top() + RULER + ROW * rows).min(area.bottom());
+    for tick in (shown_first..=last).step_by(step as usize) {
+        let seconds = tick as f64 * interval;
+        let sample = (seconds * rate).round() as Frame;
+        let x = x_of(sample);
+        painter.vline(
+            x,
+            area.top()..=grid_bottom,
+            Stroke::new(1.0_f32, colors.border.gamma_multiply(0.80)),
+        );
+        let label = if state.grid_bpm.is_some() {
+            (tick + 1).to_string()
+        } else {
+            format!("{:02}:{:02}", seconds as u64 / 60, seconds as u64 % 60)
+        };
+        painter.text(
+            egui::pos2(x + 7., ruler.top() + 10.),
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::monospace(11.),
+            MUTED,
+        );
+        if step == 1 && spacing >= 60. {
+            for division in 1..minor_div {
+                let minor = x_of(
+                    ((seconds + interval * f64::from(division) / f64::from(minor_div)) * rate)
+                        .round() as Frame,
+                );
                 painter.vline(
-                    x_of(ix * step),
-                    area.y_range(),
-                    Stroke::new(1.0_f32, colors.raised.gamma_multiply(0.76)),
+                    minor,
+                    ruler.bottom() - 9. ..=grid_bottom,
+                    Stroke::new(1.0_f32, colors.border.gamma_multiply(0.37)),
                 );
             }
         }
-    }
-    let tick_step: u64 = if state.zoom < 30.0 { 5 } else { 1 };
-    let tick_first =
-        frame_of(visible.left()) / u64::from(session.sample_rate) / tick_step * tick_step;
-    let tick_last = frame_of(visible.right()) / u64::from(session.sample_rate) + 1;
-    for tick in (tick_first..=tick_last).step_by(tick_step as usize) {
-        let x = x_of(tick * u64::from(session.sample_rate));
-        painter.vline(x, area.y_range(), Stroke::new(1.0_f32, BORDER));
-        painter.text(
-            egui::pos2(x + 5.0, ruler.center().y),
-            egui::Align2::LEFT_CENTER,
-            format!("{:02}:{:02}", tick / 60, tick % 60),
-            FontId::monospace(11.0),
-            MUTED,
-        );
     }
     for (index, track) in session.tracks.iter().enumerate() {
         let y = area.top() + RULER + ROW * index as f32;
@@ -442,8 +498,8 @@ fn draw_grid(
         }
         painter.hline(area.x_range(), row.top(), Stroke::new(1.0_f32, BORDER));
         let ink = crate::design::lane_ink(index);
-        let header = Rect::from_min_size(row.min, egui::vec2(HEAD, ROW));
-        painter.rect_filled(
+        let header = Rect::from_min_size(egui::pos2(pinned_left, y), egui::vec2(HEAD, ROW));
+        whole.rect_filled(
             header.shrink(1.0),
             2,
             if Some(track.id) == *state.selected_track {
@@ -452,68 +508,96 @@ fn draw_grid(
                 colors.surface
             },
         );
-        painter.rect_filled(
-            Rect::from_min_size(header.min + egui::vec2(1., 6.), egui::vec2(3., ROW - 12.)),
+        whole.rect_filled(
+            Rect::from_min_size(header.min + egui::vec2(0., 4.), egui::vec2(3., ROW - 8.)),
             2,
             ink,
         );
         let kind = match track.kind {
-            TrackKind::Audio => "AUDIO",
-            TrackKind::Drums => "DRUMS",
-            TrackKind::Synth => "SYNTH",
-            TrackKind::Bus => "BUS",
+            TrackKind::Audio => "Audio",
+            TrackKind::Drums => "Drums",
+            TrackKind::Synth => "Synth",
+            TrackKind::Bus => "Bus",
         };
-        painter.text(
-            header.min + egui::vec2(14., ROW - 12.),
+        whole.text(
+            header.min + egui::vec2(12., 18.),
             egui::Align2::LEFT_CENTER,
-            format!("{:02}  /  {kind}", index + 1),
-            FontId::monospace(10.),
+            format!("{:02}", index + 1),
+            FontId::monospace(11.),
             ink,
         );
-        let track_button = egui::Button::new(RichText::new(&track.name).strong())
-            .truncate()
-            .frame(false);
-        let title = Rect::from_min_size(
-            header.min + egui::vec2(6.0, 3.0),
-            egui::vec2(HEAD - 66.0, 28.0),
-        );
-        if ui.put(title, track_button).clicked() && !state.busy {
-            *state.selected_track = Some(track.id);
-            *state.selected_clip = None;
-        }
-        let mute = Rect::from_min_size(
-            egui::pos2(header.right() - 56.0, y + 5.0),
-            egui::vec2(50.0, 24.0),
-        );
+        let title = Rect::from_min_size(header.min + egui::vec2(33., 5.), egui::vec2(123., 26.));
         if ui
             .put(
-                mute,
-                egui::Button::new(if track.muted { "Muted" } else { "Mute" }).selected(track.muted),
+                title,
+                egui::Button::new(RichText::new(&track.name).strong())
+                    .truncate()
+                    .frame(false),
             )
+            .on_hover_text(format!("{} · {kind}", track.name))
             .clicked()
             && !state.busy
         {
-            edit = Some(Edit::Mute(track.id));
-        }
-        let fx = Rect::from_min_size(
-            egui::pos2(header.right() - 51., y + 34.),
-            egui::vec2(41., 19.),
-        );
-        if ui
-            .put(
-                fx,
-                egui::Button::new("FX")
-                    .small()
-                    .selected(editors.rack && Some(track.id) == *state.selected_track),
-            )
-            .on_hover_text(format!("Effects for {}", track.name))
-            .clicked()
-            && !state.busy
-            && track.frozen.is_none()
-        {
             *state.selected_track = Some(track.id);
             *state.selected_clip = None;
+        }
+        for (i, (label, hint, engaged, request)) in [
+            ("M", "Mute", track.muted, Edit::Mute(track.id)),
+            ("S", "Solo", track.solo, Edit::Solo(track.id)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let control = Rect::from_min_size(
+                header.min + egui::vec2(160. + i as f32 * 26., 7.),
+                egui::vec2(24., 23.),
+            );
+            let response = ui
+                .add_enabled_ui(!state.busy, |ui| {
+                    ui.put(control, egui::Button::new(label).selected(engaged))
+                })
+                .inner;
+            let name = format!("{hint} {}", track.name);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Button, !state.busy, engaged, &name)
+            });
+            if response.on_hover_text(name).clicked() {
+                edit = Some(request);
+            }
+        }
+        let fx = Rect::from_min_size(header.min + egui::vec2(11., 41.), egui::vec2(32., 22.));
+        let response = ui
+            .add_enabled_ui(!state.busy && track.frozen.is_none(), |ui| {
+                ui.put(fx, egui::Button::new("FX"))
+            })
+            .inner;
+        if response
+            .on_hover_text(format!("Effects rack · {}", track.name))
+            .clicked()
+        {
+            if *state.selected_track != Some(track.id) {
+                *state.selected_clip = None;
+            }
+            *state.selected_track = Some(track.id);
             editors.rack = true;
+        }
+        let fader = Rect::from_min_size(header.min + egui::vec2(51., 42.), egui::vec2(100., 21.));
+        if let Some(value) = track_value(
+            ui,
+            fader,
+            track.id,
+            "Gain",
+            track.gain_db,
+            -60.0..=12.0,
+            !state.busy && track.gain_points.is_empty(),
+        ) {
+            edit = Some(Edit::Gain(track.id, value));
+        }
+        let pan = Rect::from_min_size(header.min + egui::vec2(162., 42.), egui::vec2(43., 21.));
+        if let Some(value) =
+            track_value(ui, pan, track.id, "Pan", track.pan, -1.0..=1.0, !state.busy)
+        {
+            edit = Some(Edit::Pan(track.id, value));
         }
         for clip in &track.clips {
             let asset = &session.assets[&clip.asset];
@@ -531,7 +615,7 @@ fn draw_grid(
                 continue;
             }
             let response = ui.interact(
-                rect,
+                rect.intersect(visible),
                 ui.id().with(clip.id),
                 if state.busy {
                     egui::Sense::hover()
@@ -703,10 +787,120 @@ fn draw_grid(
         area.y_range(),
         Stroke::new(1.5_f32, if state.busy { RECORDING } else { BLUE }),
     );
-    edit
+    let x = visible.left() + 10.;
+    let top = area.top() + RULER + ROW * rows + 9.;
+    let target = Rect::from_min_max(
+        egui::pos2(x, top),
+        egui::pos2(visible.right() - 10., top + 50.),
+    );
+    let mut import = false;
+    if target.is_positive() && target.intersects(visible) {
+        let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+        let outline = if hovering {
+            colors.accent
+        } else {
+            colors.border
+        };
+        let corners = [
+            target.left_top(),
+            target.right_top(),
+            target.right_bottom(),
+            target.left_bottom(),
+            target.left_top(),
+        ];
+        for line in egui::Shape::dashed_line(&corners, Stroke::new(1.0_f32, outline), 5., 4.) {
+            painter.add(line);
+        }
+        let result = ui
+            .add_enabled_ui(!state.busy, |ui| {
+                ui.put(
+                    target,
+                    egui::Button::new(RichText::new("Drop a WAV or MIDI file here").color(MUTED))
+                        .frame(false),
+                )
+            })
+            .inner;
+        import = result
+            .on_hover_text(
+                "Click to browse for a WAV. Drop a WAV or MIDI file to import at the playhead.",
+            )
+            .clicked();
+    }
+    whole.vline(
+        header_x,
+        area.y_range(),
+        Stroke::new(1.0_f32, colors.border),
+    );
+    let head = x_of(cursor);
+    if visible.x_range().contains(head) {
+        painter.circle_filled(
+            egui::pos2(head, area.top() + RULER - 4.),
+            3.5,
+            colors.accent,
+        );
+    }
+    (edit, import)
 }
 
-fn apply(project: &mut Project, edit: Edit, state: &mut View<'_>) -> Result<()> {
+fn track_value(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: Uuid,
+    label: &str,
+    original: f32,
+    range: std::ops::RangeInclusive<f32>,
+    enabled: bool,
+) -> Option<f32> {
+    let key = ui.id().with((id, label));
+    let mut value = ui.data(|d| d.get_temp(key)).unwrap_or(original);
+    let response = ui
+        .push_id(key, |ui| {
+            ui.add_enabled_ui(enabled, |ui| {
+                if label == "Gain" {
+                    ui.spacing_mut().slider_width = 92.0;
+                    ui.put(
+                        rect,
+                        egui::Slider::new(&mut value, range)
+                            .show_value(false)
+                            .step_by(0.1),
+                    )
+                } else {
+                    ui.put(
+                        rect,
+                        egui::DragValue::new(&mut value)
+                            .range(range)
+                            .speed(0.02)
+                            .fixed_decimals(2),
+                    )
+                }
+            })
+            .inner
+        })
+        .inner;
+    let access = format!("{label} {value:+.2}");
+    let widget = if label == "Gain" {
+        egui::WidgetType::Slider
+    } else {
+        egui::WidgetType::DragValue
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(widget, enabled, &access));
+    let response = response.on_hover_text(if label == "Gain" {
+        "Track gain · drag to adjust"
+    } else {
+        "Track pan · drag to adjust"
+    });
+    if response.dragged() {
+        ui.data_mut(|d| d.insert_temp(key, value));
+        return None;
+    }
+    if response.drag_stopped() || response.changed() {
+        ui.data_mut(|d| d.remove::<f32>(key));
+        return (enabled && original != value).then_some(value);
+    }
+    None
+}
+
+fn apply(project: &mut Project, edit: Edit, selected_clip: &mut Option<Uuid>) -> Result<()> {
     let selected = project.edit(|session| {
         match edit {
             Edit::Mute(id)
@@ -773,9 +967,9 @@ fn apply(project: &mut Project, edit: Edit, state: &mut View<'_>) -> Result<()> 
         Ok(None)
     })?;
     if let Some(id) = selected {
-        *state.selected_clip = Some(id);
+        *selected_clip = Some(id);
     } else if matches!(edit, Edit::Remove(_)) {
-        *state.selected_clip = None;
+        *selected_clip = None;
     }
     Ok(())
 }

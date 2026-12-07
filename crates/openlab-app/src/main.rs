@@ -21,10 +21,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const CANVAS: Color32 = Color32::from_rgb(16, 16, 25);
-const SURFACE: Color32 = Color32::from_rgb(31, 34, 40);
-const RAISED: Color32 = Color32::from_rgb(41, 45, 56);
-const BORDER: Color32 = Color32::from_rgb(57, 61, 74);
+const CANVAS: Color32 = Color32::from_rgb(10, 11, 17);
+const SURFACE: Color32 = Color32::from_rgb(20, 22, 33);
+const RAISED: Color32 = Color32::from_rgb(35, 37, 52);
+const BORDER: Color32 = Color32::from_rgb(49, 51, 69);
 const MUTED: Color32 = Color32::from_rgb(181, 185, 199);
 const PURPLE: Color32 = Color32::from_rgb(139, 92, 246);
 const BLUE: Color32 = Color32::from_rgb(59, 130, 246);
@@ -49,7 +49,7 @@ fn main() -> eframe::Result {
                 .with_min_inner_size([430.0, 390.0])
         } else {
             egui::ViewportBuilder::default()
-                .with_inner_size([1120.0, 720.0])
+                .with_inner_size([1280.0, 760.0])
                 .with_min_inner_size([720.0, 520.0])
         }
         .with_icon(icon),

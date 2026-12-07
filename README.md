@@ -31,11 +31,13 @@ Choose **Create Night Drive session** on the home screen to save a playable, fou
 - Open **FX** on a track header or choose **FX rack** in the bottom dock. **Factory chains** includes eight original combinations for vocals, drums, bass, keys, guitar and mix bus. Loading a chain replaces the current stock rack as a single undoable edit.
 - Open **Plugins** to import a local Windows x64 VST3 file, VST3 bundle or CLAP file. OpenLab probes the module in a separate process. **Render plugin to clip** processes up to 30 seconds of the currently audible clip with the plugin's default settings. The new render belongs to the project. This workflow supports compatible stereo effects. Live hosting, third-party editors and VST2 remain open.
 
+See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
+
 ## First project
 
 1. Click **New project** and choose a name and location. OpenLab creates a folder with a `.openlab` extension. To reopen it, choose `Project.openlab` inside that folder.
-2. Click **Record**, then **Stop** to keep the take. **Import WAV** copies a mono or stereo WAV into a new track. Click the time ruler to set the playhead.
-3. Drag clips to position them. Select a track to adjust its gain and use **Mute** to silence it. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
+2. Click **Record**, then **Stop** to keep the take. Import a WAV or drop a WAV or Standard MIDI File into the arrangement. Click the ruler to set the playhead. The **Bars** button switches to elapsed time, and the grid BPM also controls the MIDI editor grid.
+3. Drag clips to position them. Each track header has FX, mute, solo, gain and pan controls. Select a clip and open **Clip controls** for trim, split and other edits. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
 4. Click **Save** or press **Ctrl+S**. **Export WAV** creates a new stereo float32 WAV from frame zero through the end of the arrangement.
 
 This build uses the Windows default audio devices. The project starts at the default output rate, with a 48 kHz fallback for offline work. WAVs and active devices must use the project rate. OpenLab flags a rate mismatch before adding a clip. After an interrupted session, the app can open a newer autosave for review and offer a **Recover take** button for readable recordings outside the manifest.

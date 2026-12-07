@@ -62,6 +62,8 @@ try {
     Press 'New project'
     Choose-File 'Create an OpenLab project' $project
     $null = Wait-Node -Window OpenLab -Name 'Project created'
+    $null = Wait-Node -Window OpenLab -Name 'Drop a WAV or MIDI file here'
+    Capture 'empty-arrangement'
     $source = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     Source-Wav $tone $source.sample_rate
     Press 'Import WAV'
@@ -70,6 +72,7 @@ try {
     Press 'Vocal pitch'
     Press 'Analyze pitch'
     $null = Wait-Node -Window OpenLab -Name 'Pitch analysis complete' -Prefix
+    Capture 'open-tune'
     Press 'Apply vocal tuning'
     $null = Wait-Node -Window OpenLab -Name 'OpenTune rendered to clip'
     Press 'Export WAV'

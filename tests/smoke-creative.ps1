@@ -61,7 +61,8 @@ try {
     Press 'Stop'
     $null = Wait-Node -Window OpenLab -Name 'Playback ended'
     Press 'Songbook'
-    Press 'Lift'
+    $section = Wait-Node -Window OpenLab -Name '00:04.000' -Prefix
+    $section.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $lyrics = Wait-Node -Window OpenLab -Name 'Lyrics and notes' -TextEntry
     $lyrics.SetFocus()
     if ([System.Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $app.Id) { throw 'Songbook editor did not receive focus' }
@@ -95,7 +96,7 @@ try {
     if ((Get-Item $leveled).Length -ne (Get-Item $raw).Length) { throw 'Export length changed' }
     Press 'Arrangement'
     Press 'Glass keys'
-    Press 'Effects rack'
+    Press 'FX rack'
     Press 'Add stock effect'
     Press 'Vocal leveling'
     Press 'Save rack preset'

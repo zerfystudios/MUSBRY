@@ -1,0 +1,13 @@
+# Arrangement layout
+
+The Windows studio uses the supplied screenshots as a workflow reference. OpenLab's dark, cool palette, original mark, typography and accent colors distinguish the finished interface.
+
+![Empty project in the new arrangement](images/arrangement-empty.png)
+
+The transport and clock sit above a full-width arrangement. The track column stays fixed horizontally while clips scroll. Track gain, pan, mute, solo and FX are available beside their lanes. The ruler can show 4/4 bars or elapsed time. Changing the grid BPM changes ruler spacing and the MIDI editor grid. It leaves existing sample-frame positions intact. The drop target accepts WAV and Standard MIDI files.
+
+The lower strip opens the FX rack, vocal tools, plugin browser and clip inspector. It also switches between Arrangement, Mix console and Songbook. Mastering is nearby in the transport row.
+
+![OpenTune in the full-width vocal panel](images/arrangement-opentune.png)
+
+The OpenTune dial and note keyboard control the existing pitch render. The root note is available in major and minor scales. The same vocal panel contains OpenPitch and access to the preserved original take. [Vocal processing and plugin capabilities](vocal-workbench-validation.md)

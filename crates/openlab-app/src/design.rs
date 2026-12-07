@@ -245,6 +245,67 @@ pub fn home(ui: &mut egui::Ui, recent: &[std::path::PathBuf]) -> Option<HomeActi
     action
 }
 
+pub enum TransportIcon {
+    Rewind,
+    Play,
+    Stop,
+    Record,
+}
+
+pub fn transport(ui: &mut egui::Ui, kind: TransportIcon, enabled: bool, active: bool) -> bool {
+    let label = match kind {
+        TransportIcon::Rewind => "Rewind",
+        TransportIcon::Play => "Play",
+        TransportIcon::Stop => "Stop",
+        TransportIcon::Record => "Record",
+    };
+    let btn = egui::Button::new("")
+        .min_size(Vec2::new(36., 27.))
+        .selected(active);
+    let response = ui.add_enabled(enabled, btn);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let center = response.rect.center();
+    let color = if matches!(kind, TransportIcon::Record) && (enabled || active) {
+        crate::RECORDING
+    } else if enabled || active {
+        C::WHITE
+    } else {
+        MUTED.gamma_multiply(0.45)
+    };
+    let p = ui.painter();
+    match kind {
+        TransportIcon::Play => p.add(egui::Shape::convex_polygon(
+            vec![
+                center + Vec2::new(-4., -6.),
+                center + Vec2::new(6., 0.),
+                center + Vec2::new(-4., 6.),
+            ],
+            color,
+            Stroke::NONE,
+        )),
+        TransportIcon::Record => p.circle_filled(center, 5.5, color),
+        TransportIcon::Stop => {
+            p.rect_filled(Rect::from_center_size(center, Vec2::splat(10.)), 2, color)
+        }
+        TransportIcon::Rewind => {
+            p.line_segment(
+                [center + Vec2::new(-6., -6.), center + Vec2::new(-6., 6.)],
+                Stroke::new(1.7_f32, color),
+            );
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    center + Vec2::new(4., -6.),
+                    center + Vec2::new(-4., 0.),
+                    center + Vec2::new(4., 6.),
+                ],
+                color,
+                Stroke::NONE,
+            ))
+        }
+    };
+    response.on_hover_text(label).clicked()
+}
+
 pub fn lane_ink(index: usize) -> C {
     [
         C::from_rgb(184, 158, 255),

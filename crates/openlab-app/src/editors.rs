@@ -15,7 +15,7 @@ pub struct Editors {
     effect: Option<(Uuid, usize, Effect, Effect)>,
     automation_db: f32,
     bar: u32,
-    bpm: u32,
+    pub bpm: u32,
     octave: u8,
     note: Option<(Uuid, usize, Note, Note)>,
 }
