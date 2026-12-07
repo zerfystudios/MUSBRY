@@ -211,6 +211,16 @@ impl Project {
         Ok(())
     }
 
+    pub fn peak_source(&self, id: Uuid) -> Option<crate::PeakSource> {
+        self.session
+            .assets
+            .contains_key(&id)
+            .then(|| crate::PeakSource {
+                root: self.root.clone(),
+                id,
+            })
+    }
+
     pub fn next_asset(&self) -> Result<AssetTarget> {
         self.asset_target(Uuid::new_v4())
     }
@@ -387,17 +397,7 @@ impl Project {
             (Vec::new(), Vec::new())
         } else {
             for clip in track.clips.iter().filter(|clip| clip.audible()) {
-                let asset = &self.session.assets[&clip.asset];
-                clips.push(RenderClip {
-                    path: self.media_file(clip.asset, asset)?,
-                    start: clip.start,
-                    frames: clip.frames(asset),
-                    source_start: clip.source_start,
-                    source_frames: asset.frames,
-                    fade_in: clip.fade_in,
-                    fade_out: clip.fade_out,
-                    channels: asset.channels,
-                });
+                clips.push(self.render_clip(clip)?);
             }
             (track.notes.clone(), track.inserts.clone())
         };
@@ -411,6 +411,31 @@ impl Project {
             gain_points: track.gain_points.clone(),
             output,
             end: self.session.track_end(track),
+        })
+    }
+
+    pub fn source_clip(&self, id: Uuid) -> Result<RenderClip> {
+        let clip = self
+            .session
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .find(|c| c.id == id)
+            .context("Select an audio clip")?;
+        self.render_clip(clip)
+    }
+
+    fn render_clip(&self, clip: &openlab_core::Clip) -> Result<RenderClip> {
+        let asset = &self.session.assets[&clip.asset];
+        Ok(RenderClip {
+            path: self.media_file(clip.asset, asset)?,
+            start: clip.start,
+            frames: clip.frames(asset),
+            source_start: clip.source_start,
+            source_frames: asset.frames,
+            fade_in: clip.fade_in,
+            fade_out: clip.fade_out,
+            channels: asset.channels,
         })
     }
 
@@ -522,7 +547,7 @@ fn write_manifest(path: &Path, session: &Session) -> Result<()> {
     Ok(())
 }
 
-fn safe_entry(path: &Path, directory: bool) -> Result<()> {
+pub(crate) fn safe_entry(path: &Path, directory: bool) -> Result<()> {
     let metadata =
         fs::symlink_metadata(path).with_context(|| format!("Inspect {}", path.display()))?;
     ensure!(

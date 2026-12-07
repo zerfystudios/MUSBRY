@@ -141,6 +141,7 @@ where
                 timestamp.capture.as_nanos(),
                 timestamp.callback.as_nanos(),
             );
+            let mut levels = [0.0_f32; 2];
             for input in data.chunks_exact(channels).take((target - frames) as usize) {
                 let frame = [
                     finite_sample(f32::from_sample_(input[0])),
@@ -152,9 +153,12 @@ where
                     stats.failed.store(true, Relaxed);
                     break;
                 }
-                peak = peak.max(frame[0].abs()).max(frame[1].abs());
+                levels[0] = levels[0].max(frame[0].abs());
+                levels[1] = levels[1].max(frame[1].abs());
                 frames += 1;
             }
+            stats.publish_levels(levels);
+            peak = peak.max(levels[0]).max(levels[1]);
             stats.frames.store(frames, Relaxed);
             stats.peak_bits.store(u64::from(peak.to_bits()), Relaxed);
         },

@@ -5,3 +5,11 @@ Run `cargo test --locked --workspace` from the repository root. Tests are coloca
 Hardware, native UI and actual plugin validation are described in [m0-validation.md](../docs/m0-validation.md). The supplied third-party binaries are downloaded independently from their upstream releases and stay outside this repository.
 
 The [M1 studio workflow](../docs/m1-validation.md) tests project persistence, recovery and exact WAV export. The opt-in `smoke-studio.ps1` drives the native file dialogs and records a short local microphone take.
+
+## Creative studio and packaging
+
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-creative.ps1 -Screenshots` on a Windows desktop with a stereo audio output at the project rate. This separate test creates its own preferences and project, navigates the native UI, and writes screenshots and audio to its artifact folder. It uses the original starter and a generated 440 Hz input. The existing extended studio test covers actual microphone capture. Run desktop UI checks one at a time.
+
+The optional large-file test runs with `cargo test --locked -p openlab-engine --test long_asset -- --ignored`. Allow at least 700 MB in the test temp directory.
+
+Run `scripts/package-preview.ps1` after the locked Windows release build. The script requires Cargo for the local dependency and notice inventory and creates a new ZIP under target. Extract it locally and compare the three EXE files against the included SHA256SUMS.txt. Public release gates remain on the project checklist.

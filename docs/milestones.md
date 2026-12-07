@@ -25,8 +25,10 @@
 - [x] Add atomic manifest replacement, edit autosaves, single-writer protection and a way to adopt readable interrupted takes.
 - [x] Verify the release build through the accessible studio controls and document the result.
 - [ ] Add audited sample-rate conversion, device and latency configuration and calibrated simultaneous playback/capture.
-- [ ] Add waveform caches, longer fault and recovery runs, version migration and backup policy.
-- [ ] Exercise a two-hour asset, the 30-minute reference workload and G1/G2 hardware and failure gates.
+- [x] Build regenerable background waveform overviews and migrate schema 1 and 2 projects to schema 3.
+- [ ] Add multiresolution sample-detail waveforms, longer fault and recovery runs and the backup policy.
+- [x] Open a two-hour 48 kHz WAV and verify a tail seek and frame-accurate export across save/reopen.
+- [ ] Exercise sustained two-hour capture/playback, the 30-minute reference workload and G1/G2 hardware and failure gates.
 
 ## M2 — Editing and mixing
 
@@ -34,7 +36,8 @@
 - [x] Add durable edit transactions and session undo/redo.
 - [x] Add alternate takes, track mute/solo/pan, nested bus outputs, interpolated gain automation and pre-fader freeze/unfreeze.
 - [x] Add frame-based notes, Standard MIDI File import and export, and rendered MIDI.
-- [ ] Add take-lane comping, region selection, crossfades, waveform caches, editing gestures, sends, sidechain and additional automation targets.
+- [x] Display audio overviews at the clip source offset, add a dedicated track console, and meter real device input and output.
+- [ ] Add take-lane comping, region selection, crossfades, finer editing gestures, sends, sidechain, per-track meters and additional automation targets.
 - [ ] Validate hardware MIDI, simultaneous recording/playback, device changes and full edit/export sessions with musicians.
 
 ## M3 — Stock instruments, effects and host
@@ -44,6 +47,26 @@
 - [x] Validate isolated stereo WAV processing with real VST3 and CLAP effects and rerun all 30 module scans.
 - [ ] Complete the stock catalog and preset library, sampler, factory sounds, instrument modulation and full piano-roll/drum editing.
 - [ ] Add timeline VST3/CLAP insert and instrument hosting, native editors, state, automation, latency compensation, routing, real-time isolation and the G3 validation matrix.
+
+## M4 — Songwriting, customization and migration
+
+- [x] Save timestamped sections with chords and lyrics, navigate with the transport, recover and undo edits, and export UTF-8 song sheets.
+- [x] Ship six selectable local palettes and reopen recent local projects.
+- [x] Save and reload bounded, versioned stock rack presets with ordered processor identities, typed physical parameters and bypass.
+- [ ] Complete OpenTune, OpenPitch, harmony, voice processing and cleanup, licensed library and search, migration wizard and authorized mappings, chord diagrams, theme import/export, layouts and shortcut customization.
+
+## M5 — Mastering and creative tools
+
+- [x] Measure integrated loudness, true peak and sample peak for the full mix and a separate local reference using bounded worker buffers. Support cancellation, matched playback and a headroom-limited gain export.
+- [x] Supply an original four-track playable starter with editable MIDI, section markers and chord changes.
+- [x] Extract a monophonic dry WAV clip into an editable synth track with source trim and timeline alignment.
+- [ ] Complete OpenMix proposals, eight mastering chains with further parameter control, reference spectrum/dynamics views, mastering dither and delivery formats, polyphonic transcription, stem separation and model evaluation.
+
+## M6 — Release engineering
+
+- [x] Create an original native application icon, compile it into the Windows executable and provide 16–256 px ICO sizes.
+- [x] Add an unsigned internal ZIP packaging workflow with binary checksums, locked dependency inventory and available upstream notices.
+- [ ] Validate the clean-machine distribution, installer, signing, complete license and name clearance, full accessibility and third-party testing, musician beta, fault and performance matrices, and G6 release decision.
 
 ## Milestone backlog
 

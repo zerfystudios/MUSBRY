@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod song;
+pub use song::{SongSection, night_drive, song_sheet};
+
 use anyhow::{Context, Result, ensure};
 use openlab_dsp::Insert;
 use serde::{Deserialize, Serialize};
@@ -7,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 pub const NOTE_RELEASE_MS: u64 = 60;
 // Leave header room in a classic RIFF file containing two float32 channels.
 pub const MAX_TIMELINE_FRAMES: Frame = (u32::MAX as Frame - 128) / 8;
@@ -21,6 +24,8 @@ pub struct Session {
     pub sample_rate: u32,
     pub assets: BTreeMap<Uuid, Asset>,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub sections: Vec<SongSection>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,6 +134,7 @@ impl Session {
             sample_rate,
             assets: BTreeMap::new(),
             tracks: Vec::new(),
+            sections: Vec::new(),
         };
         session.validate()?;
         Ok(session)
@@ -145,6 +151,14 @@ impl Session {
             "Invalid project sample rate"
         );
         valid_name(&self.name)?;
+        ensure!(self.sections.len() <= 256, "At most 256 song sections");
+        ensure!(
+            self.sections.windows(2).all(|s| s[0].frame < s[1].frame),
+            "Give each section a distinct timestamp in timeline order"
+        );
+        for section in &self.sections {
+            section.validate()?;
+        }
         for asset in self.assets.values() {
             valid_name(&asset.name)?;
             ensure!(
@@ -247,7 +261,7 @@ impl Session {
     }
 
     pub fn upgrade(&mut self) -> Result<()> {
-        if self.schema_version == 1 {
+        if matches!(self.schema_version, 1 | 2) {
             self.schema_version = SCHEMA_VERSION;
         }
         self.validate()

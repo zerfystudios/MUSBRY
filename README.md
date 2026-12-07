@@ -4,6 +4,8 @@
 
 OpenLab is a Windows-first, native Rust digital audio workstation in development. This build records, edits, and mixes a portable local project. It also plays MIDI through a built-in synth or drum sequencer and processes tracks through a stock effects rack.
 
+![OpenLab playing the original Night Drive session](docs/images/console.png)
+
 ## Build on Windows x64
 
 Install [Rustup](https://rust-lang.org/install/) and Visual Studio Build Tools with the MSVC x64 toolset and a Windows SDK. The repository pins Rust and the dependency lockfile. The prototype uses eframe with OpenGL by default. The optional Direct3D 12 build is documented with the renderer measurements.
@@ -12,6 +14,16 @@ Install [Rustup](https://rust-lang.org/install/) and Visual Studio Build Tools w
 cargo build --release --workspace --locked
 .\target\release\openlab.exe
 ```
+
+## Explore the studio
+
+Choose **Create Night Drive session** on the home screen to save a playable, four-track song. Its original drum, bass, keys and lead parts are editable in the sequencer and piano roll. You can also reopen a recent project or start with an empty arrangement.
+
+- **Arrangement** shows source waveforms for imported and recorded audio. Select a clip and choose **MIDI → Extract melody from clip** to turn a dry, single-note vocal or instrumental line into a separate editable synth track.
+- **Mix console** puts track gain, pan, mute, solo, routing readouts and stock inserts together. The status bar shows measured device peaks during recording or playback. Stop transport to edit the current graph. The effects rack can save and recall an ordered stock chain as a local `.olpreset`.
+- **Songbook** stores lyrics, notes and chords in timestamped sections. Clicking a section moves the stopped playhead. Edit history, autosave and text export include your writing.
+- **Mastering** measures the complete project and a local reference WAV. Audition both at matched loudness, or export a stereo WAV with a single gain adjustment based on the measured loudness and peak ceiling. The reference stays separate from your mix.
+- The **Theme** menu has six built-in palettes. Your choice and up to five recent project paths are kept locally. **Clear list** removes the home screen history.
 
 ## First project
 
@@ -31,4 +43,4 @@ This build uses the Windows default audio devices. The project starts at the def
 
 Run `openlab.exe --audio-check` to open the original standalone device diagnostic.
 
-The [development checklist](docs/milestones.md) lists what's been verified and what remains open. See the [requirements index](docs/requirements.md), [architecture](docs/architecture.md), [dependency evaluation](docs/dependencies.md), and [editing, mixing, and instrument validation](docs/m2-m3-validation.md).
+The [development checklist](docs/milestones.md) lists what's been verified and what remains open. See the [requirements index](docs/requirements.md), [architecture](docs/architecture.md), [dependency evaluation](docs/dependencies.md), and [editing, mixing, and instrument validation](docs/m2-m3-validation.md), and the [creative studio preview report](docs/creative-studio-validation.md).

@@ -1,10 +1,21 @@
-use crate::{BORDER, CANVAS, ERROR, MUTED, PURPLE, RECORDING, SURFACE, editors, mark, timeline};
+use crate::{
+    CANVAS, ERROR, MUTED, RECORDING,
+    design::{self, HomeAction, Theme},
+    editors, mark, timeline,
+    waveforms::Waveforms,
+    workspaces::{self, Master, MasterAction, Page},
+};
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke, Vec2};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Track, TrackKind, Uuid};
 use openlab_engine::{CaptureOptions, ExportReport, Input, Operation, default_format, export_wav};
+use openlab_engine::{MixMetrics, analyze_reference, analyze_timeline, export_wav_with_gain};
 use openlab_project::Project;
 use rfd::FileDialog;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
@@ -23,6 +34,14 @@ pub struct Studio {
     zoom: f32,
     drag: Option<timeline::ClipDrag>,
     editors: editors::Editors,
+    page: Page,
+    selected_section: Option<Frame>,
+    master: Master,
+    waves: Waveforms,
+    theme: Theme,
+    applied_theme: Option<Theme>,
+    meter: [f32; 2],
+    recent: Vec<PathBuf>,
 }
 
 struct Take {
@@ -32,7 +51,15 @@ struct Take {
     name: String,
 }
 
+enum Measurement {
+    Mix(u64),
+    Reference(workspaces::ReferenceFile),
+}
+
 enum Job {
+    Melody(JoinHandle<Result<Vec<openlab_core::Note>>>, Arc<AtomicBool>),
+    Audition(Operation),
+    Analysis(JoinHandle<Result<MixMetrics>>, Measurement, Arc<AtomicBool>),
     Record(Operation, Take),
     Play(Operation, Frame),
     Import(JoinHandle<Result<()>>, Take),
@@ -45,9 +72,11 @@ enum Job {
 impl Job {
     fn finished(&self) -> bool {
         match self {
-            Self::Record(op, _) | Self::Play(op, _) => op.is_finished(),
+            Self::Audition(op) | Self::Record(op, _) | Self::Play(op, _) => op.is_finished(),
             Self::Import(job, _) => job.is_finished(),
             Self::Export(job, _) | Self::Freeze(job, _, _) => job.is_finished(),
+            Self::Analysis(job, _, _) => job.is_finished(),
+            Self::Melody(job, _) => job.is_finished(),
             Self::MidiImport(job) => job.is_finished(),
             Self::MidiExport(job) => job.is_finished(),
         }
@@ -55,7 +84,14 @@ impl Job {
 }
 
 enum Action {
+    Melody,
+    CancelMelody,
     New,
+    Starter,
+    Recent(PathBuf),
+    ClearRecent,
+    Sheet,
+    Master(MasterAction),
     Open,
     Save,
     Play,
@@ -87,6 +123,14 @@ impl Studio {
             zoom: 84.0,
             drag: None,
             editors: editors::Editors::default(),
+            page: Page::Arrange,
+            selected_section: None,
+            master: Master::default(),
+            waves: Waveforms::default(),
+            theme: Theme::load(),
+            applied_theme: None,
+            meter: [0.; 2],
+            recent: crate::preferences::recent(),
         };
         if let Some(path) = initial
             && let Err(error) = studio.open(&path)
@@ -98,13 +142,21 @@ impl Studio {
 
     fn set_project(&mut self, project: Project, message: &str) -> Result<()> {
         self.recovered = project.recovery_takes()?;
+        self.selected_track = project.session().tracks.first().map(|t| t.id);
+        crate::preferences::remember(&mut self.recent, &project.root().join("Project.openlab"));
         self.project = Some(project);
+        self.page = Page::Arrange;
+        self.master = Master::default();
+        self.waves = Waveforms::default();
+        self.selected_section = None;
         self.cursor = 0;
-        self.selected_track = None;
         self.selected_clip = None;
         self.drag = None;
         self.editors = editors::Editors::default();
         self.set_status(message);
+        if let Err(e) = crate::preferences::store_recent(&self.recent) {
+            self.fail(e.context("Project opened but the recent list could not be saved"));
+        }
         Ok(())
     }
 
@@ -130,8 +182,20 @@ impl Studio {
 
     fn execute(&mut self, action: Action, frame: &eframe::Frame) -> Result<()> {
         if matches!(action, Action::Stop) {
-            if let Some(Job::Record(op, _) | Job::Play(op, _)) = &self.job {
+            if let Some(Job::Audition(op) | Job::Record(op, _) | Job::Play(op, _)) = &self.job {
                 op.stop();
+            }
+            return Ok(());
+        }
+        if matches!(action, Action::Master(MasterAction::Cancel)) {
+            if let Some(Job::Analysis(_, _, cancel)) = &self.job {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            return Ok(());
+        }
+        if matches!(action, Action::CancelMelody) {
+            if let Some(Job::Melody(_, cancel)) = &self.job {
+                cancel.store(true, Ordering::Relaxed);
             }
             return Ok(());
         }
@@ -139,11 +203,16 @@ impl Studio {
             return Ok(());
         }
         match action {
-            Action::New => {
+            Action::New | Action::Starter => {
+                let starter = matches!(action, Action::Starter);
                 if let Some(mut path) = FileDialog::new()
                     .set_parent(frame)
                     .set_title("Create an OpenLab project")
-                    .set_file_name("Untitled.openlab")
+                    .set_file_name(if starter {
+                        "Night Drive.openlab"
+                    } else {
+                        "Untitled.openlab"
+                    })
                     .add_filter("OpenLab project", &["openlab"])
                     .save_file()
                 {
@@ -160,8 +229,146 @@ impl Studio {
                         .into_owned();
                     let rate =
                         default_format(Input::OutputLoopback).map_or(48_000, |(_, rate, _)| rate);
-                    let project = Project::create(&path, name, rate)?;
-                    self.set_project(project, "Project created")?;
+                    let mut project = Project::create(&path, name, rate)?;
+                    if starter {
+                        project.edit(|session| {
+                            (session.tracks, session.sections) = openlab_core::night_drive(rate);
+                            Ok(())
+                        })?;
+                        project.save()?;
+                    }
+                    self.set_project(
+                        project,
+                        if starter {
+                            "Night Drive session created"
+                        } else {
+                            "Project created"
+                        },
+                    )?;
+                }
+            }
+            Action::Recent(path) => self.open(&path)?,
+            Action::ClearRecent => {
+                crate::preferences::store_recent(&[])?;
+                self.recent.clear();
+            }
+            Action::Melody => {
+                let project = self.project.as_ref().context("Open a project first")?;
+                let clip =
+                    project.source_clip(self.selected_clip.context("Select an audio clip")?)?;
+                let rate = project.session().sample_rate;
+                let cancel = Arc::new(AtomicBool::new(false));
+                let signal = cancel.clone();
+                self.job = Some(Job::Melody(
+                    thread::Builder::new()
+                        .name("openlab-melody".into())
+                        .spawn(move || {
+                            openlab_engine::extract_melody(clip, rate, || {
+                                signal.load(Ordering::Relaxed)
+                            })
+                        })?,
+                    cancel,
+                ));
+                self.set_status("Extracting monophonic melody");
+            }
+            Action::CancelMelody => {}
+            Action::Sheet => {
+                let project = self.project.as_ref().context("Project is closed")?;
+                if let Some(path) = FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Export song sheet")
+                    .set_file_name(format!("{} Lyrics.txt", project.session().name))
+                    .add_filter("Text", &["txt"])
+                    .save_file()
+                {
+                    use std::io::Write;
+                    let directory = path.parent().context("Choose a song sheet folder")?;
+                    let mut stage = tempfile::NamedTempFile::new_in(directory)?;
+                    let song = project.session();
+                    stage.write_all(
+                        openlab_core::song_sheet(&song.name, &song.sections, song.sample_rate)
+                            .as_bytes(),
+                    )?;
+                    stage
+                        .persist_noclobber(&path)
+                        .context("Choose a new song sheet filename")?;
+                    self.set_status("Song sheet exported");
+                }
+            }
+            Action::Master(which) => {
+                let project = self.project.as_ref().context("Project is closed")?;
+                let cancel = Arc::new(AtomicBool::new(false));
+                let stop = cancel.clone();
+                let worker = thread::Builder::new().name("openlab-analysis".into());
+                match which {
+                    MasterAction::Analyze => {
+                        let timeline = project.timeline(0)?;
+                        self.job = Some(Job::Analysis(
+                            worker.spawn(move || {
+                                analyze_timeline(timeline, || stop.load(Ordering::Relaxed))
+                            })?,
+                            Measurement::Mix(project.session().revision),
+                            cancel,
+                        ));
+                        self.set_status("Measuring project mix");
+                    }
+                    MasterAction::Reference => {
+                        if let Some(path) = FileDialog::new()
+                            .set_parent(frame)
+                            .set_title("Measure reference WAV")
+                            .add_filter("WAV", &["wav"])
+                            .pick_file()
+                        {
+                            let name = workspaces::ReferenceFile::inspect(path.clone())?;
+                            self.job = Some(Job::Analysis(
+                                worker.spawn(move || {
+                                    analyze_reference(&path, || stop.load(Ordering::Relaxed))
+                                })?,
+                                Measurement::Reference(name),
+                                cancel,
+                            ));
+                            self.set_status("Measuring reference WAV");
+                        }
+                    }
+                    MasterAction::ListenMix | MasterAction::ListenReference => {
+                        let [mix_gain, ref_gain] = self
+                            .master
+                            .matched_gains(project.session().revision)
+                            .context("Measure both the current project and reference first")?;
+                        let (reference, _) = self.master.reference.as_ref().unwrap();
+                        reference.check()?;
+                        ensure!(
+                            default_format(Input::OutputLoopback)?.2 >= 2,
+                            "Matched monitoring requires a stereo output"
+                        );
+                        self.job =
+                            Some(Job::Audition(if matches!(which, MasterAction::ListenMix) {
+                                Operation::audition_mix(
+                                    project.root().to_owned(),
+                                    project.timeline(0)?,
+                                    mix_gain,
+                                )?
+                            } else {
+                                Operation::audition_file(reference.path.clone(), ref_gain)?
+                            }));
+                        self.set_status("Playing level-matched audition");
+                    }
+                    MasterAction::Export => {
+                        let gain = self
+                            .master
+                            .gain(project.session().revision)
+                            .context("Analyze the current mix first")?;
+                        if let Some(path) = FileDialog::new()
+                            .set_parent(frame)
+                            .set_title("Export leveled WAV")
+                            .set_file_name(format!("{} Leveled.wav", project.session().name))
+                            .add_filter("WAV", &["wav"])
+                            .save_file()
+                        {
+                            self.export(project.timeline(0)?, path, gain)?;
+                        }
+                    }
+                    MasterAction::Cancel => {}
                 }
             }
             Action::Open => {
@@ -326,7 +533,7 @@ impl Studio {
                     .add_filter("WAV audio", &["wav"])
                     .save_file()
                 {
-                    self.export(timeline, path)?;
+                    self.export(timeline, path, 0.0)?;
                 }
             }
             Action::Freeze(track) => {
@@ -423,7 +630,12 @@ impl Studio {
         Ok(())
     }
 
-    fn export(&mut self, timeline: openlab_project::Timeline, mut path: PathBuf) -> Result<()> {
+    fn export(
+        &mut self,
+        timeline: openlab_project::Timeline,
+        mut path: PathBuf,
+        gain: f64,
+    ) -> Result<()> {
         if path
             .extension()
             .is_none_or(|ext| !ext.eq_ignore_ascii_case("wav"))
@@ -433,7 +645,7 @@ impl Studio {
         let destination = path.clone();
         let worker = thread::Builder::new()
             .name("openlab-export".into())
-            .spawn(move || export_wav(timeline, &destination))?;
+            .spawn(move || export_wav_with_gain(timeline, &destination, gain))?;
         self.job = Some(Job::Export(worker, path));
         self.set_status("Rendering stereo WAV");
         Ok(())
@@ -455,6 +667,56 @@ impl Studio {
 
     fn complete(&mut self, job: Job) -> Result<()> {
         match job {
+            Job::Analysis(handle, source, cancel) => {
+                let result = handle
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Analysis worker stopped"))?;
+                if cancel.load(Ordering::Relaxed) {
+                    self.set_status("Analysis cancelled");
+                } else {
+                    let m = result?;
+                    match source {
+                        Measurement::Mix(rev) => self.master.mix = Some((rev, m)),
+                        Measurement::Reference(name) => self.master.reference = Some((name, m)),
+                    };
+                    self.set_status("Measurement complete");
+                }
+            }
+            Job::Melody(job, cancel) => {
+                let result = job
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Melody worker stopped"))?;
+                if cancel.load(Ordering::Relaxed) {
+                    self.set_status("Melody extraction cancelled");
+                } else {
+                    let notes = result?;
+                    let count = notes.len();
+                    if count == 0 {
+                        self.set_status("No sustained pitched notes found in this clip");
+                    } else {
+                        let mut track = Track::new("Extracted melody".into());
+                        track.kind = TrackKind::Synth;
+                        track.notes = notes;
+                        let id = track.id;
+                        self.project
+                            .as_mut()
+                            .context("Project is closed")?
+                            .edit(|s| {
+                                s.tracks.push(track);
+                                Ok(())
+                            })?;
+                        self.selected_track = Some(id);
+                        self.selected_clip = None;
+                        self.editors.midi = true;
+                        self.page = Page::Arrange;
+                        self.set_status(format!("Melody extracted · {count} notes"));
+                    }
+                }
+            }
+            Job::Audition(op) => {
+                op.wait()?;
+                self.set_status("Audition ended");
+            }
             Job::Record(op, take) => {
                 let report = op.wait()?;
                 self.attach(take)?;
@@ -538,6 +800,11 @@ impl Studio {
 
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.applied_theme != Some(self.theme) {
+            crate::apply_theme(ctx, self.theme);
+            self.applied_theme = Some(self.theme);
+        }
+        let colors = self.theme.colors();
         if self.job.as_ref().is_some_and(Job::finished) {
             let job = self.job.take().unwrap();
             if let Err(error) = self.complete(job) {
@@ -559,6 +826,17 @@ impl eframe::App for Studio {
                 );
             }
         }
+        self.meter = match &self.job {
+            Some(Job::Audition(op) | Job::Play(op, _) | Job::Record(op, _)) => {
+                let fresh = op.take_levels();
+                let release = 10.0_f32.powf(-24.0 * ctx.input(|i| i.stable_dt) / 20.0);
+                [
+                    fresh[0].max(self.meter[0] * release),
+                    fresh[1].max(self.meter[1] * release),
+                ]
+            }
+            _ => [0.; 2],
+        };
         let cursor = self.transport_frame();
         let mut action = None;
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S))
@@ -583,7 +861,7 @@ impl eframe::App for Studio {
             action = Some(if busy { Action::Stop } else { Action::Play });
         }
         egui::TopBottomPanel::top("studio_header")
-            .frame(egui::Frame::new().fill(SURFACE).inner_margin(12.0))
+            .frame(egui::Frame::new().fill(colors.surface).inner_margin(12.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     mark(ui);
@@ -598,6 +876,18 @@ impl eframe::App for Studio {
                         ui.label(RichText::new("Music without limits.").color(MUTED));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.menu_button("Theme", |ui| {
+                            for (theme, name) in design::THEMES {
+                                if ui.selectable_label(self.theme == theme, name).clicked() {
+                                    self.theme = theme;
+                                    match theme.save() {
+                                        Ok(()) => self.set_status(format!("{name} theme applied")),
+                                        Err(e) => self.fail(e),
+                                    }
+                                    ui.close();
+                                }
+                            }
+                        });
                         if ui
                             .add_enabled(!busy, egui::Button::new("Open project"))
                             .clicked()
@@ -637,7 +927,7 @@ impl eframe::App for Studio {
             let has_audio = project.session().end() > 0;
             let rate = project.session().sample_rate;
             egui::TopBottomPanel::top("transport")
-                .frame(egui::Frame::new().fill(CANVAS).inner_margin(12.0))
+                .frame(egui::Frame::new().fill(colors.canvas).inner_margin(10.0))
                 .show(ctx, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         if ui.add_enabled(!busy, egui::Button::new("Rewind")).clicked() {
@@ -651,7 +941,10 @@ impl eframe::App for Studio {
                         }
                         if ui
                             .add_enabled(
-                                matches!(self.job, Some(Job::Record(..) | Job::Play(..))),
+                                matches!(
+                                    self.job,
+                                    Some(Job::Audition(..) | Job::Record(..) | Job::Play(..))
+                                ),
                                 egui::Button::new("Stop"),
                             )
                             .clicked()
@@ -667,7 +960,8 @@ impl eframe::App for Studio {
                         ui.label(
                             RichText::new(timeline::time_label(cursor, rate))
                                 .monospace()
-                                .size(15.0),
+                                .color(colors.accent)
+                                .size(20.0),
                         );
                         ui.separator();
                         ui.add_enabled_ui(!busy, |ui| {
@@ -685,6 +979,7 @@ impl eframe::App for Studio {
                                 }
                             });
                             ui.menu_button("MIDI", |ui| {
+                                if ui.add_enabled(self.selected_clip.is_some(),egui::Button::new("Extract melody from clip")).on_hover_text("A single pitched line, up to five minutes. Creates an editable synth track from the dry WAV.").clicked(){action=Some(Action::Melody);ui.close();}
                                 if ui.button("Import MIDI").clicked() {
                                     action = Some(Action::MidiImport);
                                     ui.close();
@@ -754,14 +1049,33 @@ impl eframe::App for Studio {
                 });
         }
         egui::TopBottomPanel::bottom("status")
-            .frame(egui::Frame::new().fill(SURFACE).inner_margin(10.0))
+            .frame(egui::Frame::new().fill(colors.surface).inner_margin(10.0))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    if self.project.is_some() {
+                        ui.label(
+                            RichText::new(if matches!(self.job, Some(Job::Record(..))) {
+                                "INPUT"
+                            } else {
+                                "OUTPUT"
+                            })
+                            .monospace()
+                            .size(11.)
+                            .color(MUTED),
+                        );
+                        crate::console::meter(ui, self.meter, 102.);
+                        ui.separator();
+                    }
                     ui.label(RichText::new(&self.status).color(if self.error {
                         ERROR
                     } else {
                         MUTED
                     }));
+                    if matches!(self.job, Some(Job::Melody(..)))
+                        && ui.button("Cancel extraction").clicked()
+                    {
+                        action = Some(Action::CancelMelody);
+                    }
                     if !self.recovered.is_empty()
                         && ui
                             .add_enabled(
@@ -777,45 +1091,156 @@ impl eframe::App for Studio {
                     }
                 });
             });
+        if let Some(project) = &self.project {
+            let nav = |ui: &mut egui::Ui, page: &mut Page| {
+                for (target, name) in [
+                    (Page::Arrange, "Arrangement"),
+                    (Page::Console, "Mix console"),
+                    (Page::Songbook, "Songbook"),
+                    (Page::Master, "Mastering"),
+                ] {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(name).strong())
+                                .selected(*page == target)
+                                .min_size(Vec2::new(112., 29.)),
+                        )
+                        .clicked()
+                    {
+                        *page = target;
+                    }
+                }
+            };
+            if ctx.content_rect().width() >= 940.0 {
+                egui::SidePanel::left("workspace_navigation")
+                    .resizable(false)
+                    .exact_width(156.0)
+                    .frame(egui::Frame::new().fill(colors.surface).inner_margin(12.))
+                    .show(ctx, |ui| {
+                        design::caption(ui, "WORKSPACE");
+                        ui.add_space(8.);
+                        nav(ui, &mut self.page);
+                        ui.add_space(22.);
+                        ui.separator();
+                        ui.add_space(8.);
+                        design::caption(ui, "SONG SECTIONS");
+                        ui.add_space(4.);
+                        egui::ScrollArea::vertical()
+                            .max_height(ui.available_height() * 0.50)
+                            .show(ui, |ui| {
+                                for section in &project.session().sections {
+                                    if ui
+                                        .add_enabled(
+                                            !busy,
+                                            egui::Button::new(&section.title)
+                                                .frame(false)
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(timeline::time_label(
+                                            section.frame,
+                                            project.session().sample_rate,
+                                        ))
+                                        .clicked()
+                                    {
+                                        self.cursor = section.frame;
+                                        self.selected_section = Some(section.frame);
+                                    }
+                                }
+                                if project.session().sections.is_empty()
+                                    && ui.button("Add in Songbook").clicked()
+                                {
+                                    self.page = Page::Songbook;
+                                }
+                            });
+                        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{:.1} kHz   /   Stereo",
+                                    project.session().sample_rate as f64 / 1000.
+                                ))
+                                .monospace()
+                                .size(11.)
+                                .color(MUTED),
+                            );
+                            design::caption(ui, "PROJECT FORMAT");
+                        });
+                    });
+            } else {
+                egui::TopBottomPanel::top("workspace_tabs").show(ctx, |ui| {
+                    ui.horizontal(|ui| nav(ui, &mut self.page));
+                });
+            }
+        }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(CANVAS).inner_margin(16.0))
+            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(18.0))
             .show(ctx, |ui| {
                 if let Some(project) = &mut self.project {
-                    let state = timeline::View {
-                        cursor: &mut self.cursor,
-                        live_cursor: cursor,
-                        zoom: self.zoom,
-                        busy,
-                        selected_track: &mut self.selected_track,
-                        selected_clip: &mut self.selected_clip,
-                        drag: &mut self.drag,
-                    };
-                    if let Err(error) = timeline::arrangement(ui, project, state, &mut self.editors)
-                    {
-                        self.fail(error);
-                    }
-                } else {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(72.0);
-                        mark(ui);
-                        ui.label(RichText::new("Start a project").size(28.0).strong());
-                        ui.label(
-                            RichText::new("Record a take or bring a WAV into your timeline.")
-                                .color(MUTED),
-                        );
-                        ui.add_space(12.0);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Create project").color(egui::Color32::BLACK),
-                                )
-                                .fill(PURPLE)
-                                .min_size(Vec2::new(144.0, 34.0)),
-                            )
-                            .clicked()
-                        {
-                            action = Some(Action::New);
+                    match self.page {
+                        Page::Console => {
+                            if let Err(e) = crate::console::show(
+                                ui,
+                                project,
+                                &mut self.selected_track,
+                                &mut self.editors,
+                                busy,
+                                colors,
+                                if matches!(self.job, Some(Job::Record(..))) {
+                                    [0.; 2]
+                                } else {
+                                    self.meter
+                                },
+                            ) {
+                                self.fail(e);
+                            }
                         }
+                        Page::Songbook => match workspaces::songbook(
+                            ui,
+                            project,
+                            &mut self.cursor,
+                            cursor,
+                            busy,
+                            &mut self.selected_section,
+                        ) {
+                            Ok(true) => action = Some(Action::Sheet),
+                            Ok(false) => {}
+                            Err(e) => self.fail(e),
+                        },
+                        Page::Master => {
+                            if let Some(a) = self.master.show(
+                                ui,
+                                project,
+                                busy,
+                                matches!(self.job, Some(Job::Analysis(..))),
+                            ) {
+                                action = Some(Action::Master(a));
+                            }
+                        }
+                        Page::Arrange => {
+                            let state = timeline::View {
+                                cursor: &mut self.cursor,
+                                live_cursor: cursor,
+                                zoom: self.zoom,
+                                busy,
+                                selected_track: &mut self.selected_track,
+                                selected_clip: &mut self.selected_clip,
+                                drag: &mut self.drag,
+                                waveforms: &mut self.waves,
+                                colors,
+                            };
+                            if let Err(error) =
+                                timeline::arrangement(ui, project, state, &mut self.editors)
+                            {
+                                self.fail(error);
+                            }
+                        }
+                    }
+                } else if let Some(choice) = design::home(ui, &self.recent) {
+                    action = Some(match choice {
+                        HomeAction::Recent(path) => Action::Recent(path),
+                        HomeAction::ClearRecent => Action::ClearRecent,
+                        HomeAction::Blank => Action::New,
+                        HomeAction::Open => Action::Open,
+                        HomeAction::Starter => Action::Starter,
                     });
                 }
                 if let Some(files) = ui.input(|input| {
@@ -827,6 +1252,7 @@ impl eframe::App for Studio {
                 }
             });
         if let Some(project) = &mut self.project
+            && matches!(self.page, Page::Arrange | Page::Console)
             && let Some(track) = self.selected_track
             && let Err(error) = editors::show(ctx, project, track, cursor, busy, &mut self.editors)
         {
@@ -840,10 +1266,13 @@ impl eframe::App for Studio {
     }
 }
 
-pub(crate) fn panel() -> egui::Frame {
+pub(crate) fn panel(ui: &egui::Ui) -> egui::Frame {
     egui::Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
+        .fill(ui.visuals().window_fill)
+        .stroke(Stroke::new(
+            1.0_f32,
+            ui.visuals().widgets.inactive.bg_stroke.color,
+        ))
         .corner_radius(6)
         .inner_margin(10.0)
 }

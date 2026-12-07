@@ -9,6 +9,7 @@ use std::time::Instant;
 
 pub(super) fn play_file(
     path: PathBuf,
+    gain: f32,
     stop: Arc<AtomicBool>,
     stats: Arc<StreamStats>,
 ) -> Result<Report> {
@@ -38,15 +39,20 @@ pub(super) fn play_file(
             end: info.frames,
         }],
     };
-    play(path, timeline, stop, stats)
+    play(path, timeline, gain, stop, stats)
 }
 
 pub(super) fn play(
     path: PathBuf,
     timeline: Timeline,
+    gain: f32,
     stop: Arc<AtomicBool>,
     stats: Arc<StreamStats>,
 ) -> Result<Report> {
+    ensure!(
+        (0.0..=1.0).contains(&gain),
+        "Monitor gain must be within 0–1"
+    );
     let device = cpal::default_host()
         .default_output_device()
         .context("No default audio output")?;
@@ -74,7 +80,7 @@ pub(super) fn play(
         drain_ns: Arc::clone(&drain_ns),
     };
     let mut ready = false;
-    refill(&mut mixer, &mut producer, &mut ready)?;
+    refill(&mut mixer, &mut producer, &mut ready, gain)?;
     let stream = open_output(&device, &spec, source)?;
     stream.play()?;
 
@@ -82,7 +88,7 @@ pub(super) fn play(
     let mut last_frames = 0;
     let mut drain_deadline = None;
     while !stop.load(Relaxed) && !stats.failed.load(Relaxed) && !underrun.load(Relaxed) {
-        refill(&mut mixer, &mut producer, &mut ready)?;
+        refill(&mut mixer, &mut producer, &mut ready, gain)?;
         let frames = stats.frames.load(Relaxed);
         if frames != last_frames {
             last_frames = frames;
@@ -115,14 +121,19 @@ pub(super) fn play(
     Ok(stats.report(name(&device), &config, path))
 }
 
-fn refill(mixer: &mut Mixer, queue: &mut Producer<[f32; 2]>, finished: &mut bool) -> Result<()> {
+fn refill(
+    mixer: &mut Mixer,
+    queue: &mut Producer<[f32; 2]>,
+    finished: &mut bool,
+    gain: f32,
+) -> Result<()> {
     let mut block = [[0.0; 2]; BLOCK];
     while !*finished && queue.slots() >= BLOCK {
         let count = mixer.read(&mut block)?;
         for &frame in &block[..count] {
             // This thread is the single producer, and the callback can only free slots.
             debug_assert!(queue.slots() > 0);
-            let _ = queue.push(frame);
+            let _ = queue.push(frame.map(|s| s * gain));
         }
         *finished = count < BLOCK;
     }
@@ -182,6 +193,7 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
             if feed.drain_ns.load(Relaxed) != 0 || feed.underrun.load(Relaxed) {
                 return;
             }
+            let mut levels = [0.0_f32; 2];
             for output in data
                 .chunks_exact_mut(channels)
                 .take((feed.length - played) as usize)
@@ -193,16 +205,19 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
                 if channels == 1 {
                     let mono = (left * 0.5 + right * 0.5).clamp(-1.0, 1.0);
                     output[0] = T::from_sample_(mono);
-                    peak = peak.max(mono.abs());
+                    levels[0] = levels[0].max(mono.abs());
                 } else {
                     let left = left.clamp(-1.0, 1.0);
                     let right = right.clamp(-1.0, 1.0);
                     output[0] = T::from_sample_(left);
                     output[1] = T::from_sample_(right);
-                    peak = peak.max(left.abs()).max(right.abs());
+                    levels[0] = levels[0].max(left.abs());
+                    levels[1] = levels[1].max(right.abs());
                 }
                 played += 1;
             }
+            peak = peak.max(levels[0]).max(levels[1]);
+            feed.stats.publish_levels(levels);
             feed.stats.frames.store(played, Relaxed);
             feed.stats
                 .peak_bits

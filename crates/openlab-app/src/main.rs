@@ -3,9 +3,14 @@
 #[cfg(not(any(feature = "renderer-glow", feature = "renderer-wgpu")))]
 compile_error!("Enable renderer-glow or renderer-wgpu for the native app");
 
+mod console;
+mod design;
 mod editors;
+mod preferences;
 mod studio;
 mod timeline;
+mod waveforms;
+mod workspaces;
 
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
 use openlab_engine::{CaptureOptions, Input, MAX_SECONDS, Operation, Report};
@@ -32,6 +37,9 @@ const RENDERER: eframe::Renderer = eframe::Renderer::Glow;
 fn main() -> eframe::Result {
     let argument = std::env::args_os().nth(1);
     let audio_check = argument.as_deref() == Some(std::ffi::OsStr::new("--audio-check"));
+    let icon =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/brand/openlab-256.png"))
+            .expect("Bundled OpenLab icon");
     let options = eframe::NativeOptions {
         viewport: if audio_check {
             egui::ViewportBuilder::default()
@@ -41,7 +49,8 @@ fn main() -> eframe::Result {
             egui::ViewportBuilder::default()
                 .with_inner_size([1120.0, 720.0])
                 .with_min_inner_size([720.0, 520.0])
-        },
+        }
+        .with_icon(icon),
         renderer: RENDERER,
         ..Default::default()
     };
@@ -64,25 +73,34 @@ fn main() -> eframe::Result {
 }
 
 fn theme(ctx: &egui::Context) {
+    apply_theme(ctx, design::Theme::OpenLab);
+}
+
+fn apply_theme(ctx: &egui::Context, theme: design::Theme) {
+    let colors = theme.colors();
     let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = CANVAS;
-    visuals.window_fill = SURFACE;
+    visuals.panel_fill = colors.canvas;
+    visuals.window_fill = colors.surface;
     visuals.override_text_color = Some(Color32::WHITE);
-    visuals.selection.bg_fill = PURPLE;
-    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::BLACK);
+    visuals.selection.bg_fill = colors.accent.gamma_multiply(0.4);
+    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     for widget in [
         &mut visuals.widgets.inactive,
         &mut visuals.widgets.hovered,
         &mut visuals.widgets.active,
     ] {
         widget.corner_radius = CornerRadius::same(6);
-        widget.bg_fill = RAISED;
-        widget.weak_bg_fill = RAISED;
-        widget.bg_stroke = Stroke::new(1.0_f32, BORDER);
+        widget.bg_fill = colors.raised;
+        widget.weak_bg_fill = colors.raised;
+        widget.bg_stroke = Stroke::new(1.0_f32, colors.border);
     }
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BLUE);
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, PURPLE);
     ctx.set_visuals(visuals);
+    ctx.style_mut(|style| {
+        style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        style.spacing.button_padding = Vec2::new(8.0, 4.0);
+    });
 }
 
 #[derive(Clone, Copy)]

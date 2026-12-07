@@ -16,6 +16,13 @@ pub struct ExportReport {
 }
 
 pub fn export_wav(timeline: Timeline, path: &Path) -> Result<ExportReport> {
+    export_wav_with_gain(timeline, path, 0.0)
+}
+
+pub fn export_wav_with_gain(timeline: Timeline, path: &Path, gain_db: f64) -> Result<ExportReport> {
+    ensure!(gain_db.is_finite(), "Invalid export gain");
+    let gain = db_gain(gain_db);
+    ensure!(gain.is_finite(), "Export gain exceeds numeric range");
     let mut mixer = Mixer::open(timeline)?;
     let directory = path
         .parent()
@@ -32,6 +39,11 @@ pub fn export_wav(timeline: Timeline, path: &Path) -> Result<ExportReport> {
             break;
         }
         for &frame in &block[..size] {
+            let frame = frame.map(|v| (f64::from(v) * gain) as f32);
+            ensure!(
+                frame.iter().all(|v| v.is_finite()),
+                "Export gain exceeds sample range"
+            );
             peak = peak.max(frame[0].abs()).max(frame[1].abs());
             wav.write(frame)?;
         }

@@ -145,7 +145,10 @@ fn schema_one_reopens_and_undo_redo_keep_original_media_owned() {
     }
     fs::write(&manifest, serde_json::to_vec(&legacy).unwrap()).unwrap();
     let mut project = Project::open(&manifest).unwrap().project;
-    assert_eq!(project.session().schema_version, 2);
+    assert_eq!(
+        project.session().schema_version,
+        openlab_core::SCHEMA_VERSION
+    );
     let right = project.edit(|session| session.split(clip, 103)).unwrap();
     project
         .edit(|session| session.trim(right, 105, true))

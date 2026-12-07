@@ -96,6 +96,8 @@ fn rack(
 ) -> Result<()> {
     let track = track(project, id)?;
     let mut open = state.rack;
+    let mut import = false;
+    let mut export = false;
     let mut action = None;
     egui::Window::new("Effects rack")
         .open(&mut open)
@@ -111,6 +113,15 @@ fn rack(
                             ui.close();
                         }
                     }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    import = ui.button("Load rack preset").clicked();
+                    export = ui
+                        .add_enabled(
+                            !track.inserts.is_empty(),
+                            egui::Button::new("Save rack preset"),
+                        )
+                        .clicked();
                 });
                 if track.inserts.is_empty() {
                     ui.label(RichText::new("Add an effect to process this track.").color(MUTED));
@@ -173,6 +184,27 @@ fn rack(
             });
         });
     state.rack = open;
+    if export
+        && let Some(path) = rfd::FileDialog::new()
+            .set_title("Save rack preset")
+            .add_filter("OpenLab preset", &["olpreset"])
+            .set_file_name("My rack.olpreset")
+            .save_file()
+    {
+        openlab_project::write_preset(&path, &track.inserts)?;
+    }
+    if import
+        && let Some(path) = rfd::FileDialog::new()
+            .set_title("Load rack preset")
+            .add_filter("OpenLab preset", &["olpreset"])
+            .pick_file()
+    {
+        let inserts = openlab_project::read_preset(&path)?;
+        edit(project, id, |t| t.inserts = inserts)?;
+        state.slot = 0;
+        state.effect = None;
+        return Ok(());
+    }
     if let Some(action) = action {
         if let RackEdit::Add(_) = action {
             state.slot = track.inserts.len();

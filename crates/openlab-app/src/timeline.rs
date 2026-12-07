@@ -1,10 +1,7 @@
-use crate::{
-    BLUE, BORDER, CANVAS, MUTED, PURPLE, RAISED, RECORDING, SURFACE, editors::Editors,
-    studio::panel,
-};
+use crate::{BLUE, BORDER, MUTED, RECORDING, editors::Editors, studio::panel};
 use anyhow::{Context, Result};
 use eframe::egui::{self, Color32, FontId, Rect, RichText, Stroke};
-use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Session, TrackKind, Uuid};
+use openlab_core::{Frame, MAX_TIMELINE_FRAMES, TrackKind, Uuid};
 use openlab_project::Project;
 
 const HEAD: f32 = 190.0;
@@ -19,6 +16,8 @@ pub struct View<'a> {
     pub selected_track: &'a mut Option<Uuid>,
     pub selected_clip: &'a mut Option<Uuid>,
     pub drag: &'a mut Option<ClipDrag>,
+    pub waveforms: &'a mut crate::waveforms::Waveforms,
+    pub colors: crate::design::Colors,
 }
 
 pub struct ClipDrag {
@@ -57,8 +56,18 @@ pub fn arrangement(
     let mut edit = None;
     let rate = session.sample_rate;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Timeline").size(18.0).strong());
-        ui.label(RichText::new(format!("{} Hz", rate)).color(MUTED));
+        crate::design::title(ui, "Timeline");
+        ui.separator();
+        ui.label(
+            RichText::new(format!(
+                "{} tracks  /  {:.1} kHz",
+                session.tracks.len(),
+                rate as f64 / 1000.0
+            ))
+            .monospace()
+            .size(12.0)
+            .color(MUTED),
+        );
     });
     ui.add_space(6.0);
     if session.tracks.is_empty() {
@@ -72,11 +81,12 @@ pub fn arrangement(
             .auto_shrink([false, false])
             .max_height(height)
             .show(ui, |ui| {
-                edit = draw_grid(ui, session, &mut state);
+                edit = draw_grid(ui, project, &mut state);
             });
     });
     ui.add_space(6.0);
-    panel().show(ui, |ui| {
+    panel(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         if let Some(track) = session
             .tracks
             .iter()
@@ -328,7 +338,8 @@ pub fn arrangement(
     Ok(())
 }
 
-fn draw_grid(ui: &mut egui::Ui, session: &Session, state: &mut View<'_>) -> Option<Edit> {
+fn draw_grid(ui: &mut egui::Ui, project: &Project, state: &mut View<'_>) -> Option<Edit> {
+    let session = project.session();
     let rate = f64::from(session.sample_rate);
     let points_per_frame = f64::from(state.zoom) / rate;
     let right_margin = state.zoom * 3.0;
@@ -339,6 +350,7 @@ fn draw_grid(ui: &mut egui::Ui, session: &Session, state: &mut View<'_>) -> Opti
     let rows = session.tracks.len() as f32;
     let (area, _) =
         ui.allocate_exact_size(egui::vec2(width, RULER + ROW * rows), egui::Sense::hover());
+    let colors = state.colors;
     let start = area.left() + HEAD;
     let painter = ui.painter_at(area);
     let x_of = |frame: Frame| start + (frame as f64 * points_per_frame) as f32;
@@ -365,7 +377,19 @@ fn draw_grid(ui: &mut egui::Ui, session: &Session, state: &mut View<'_>) -> Opti
     }
     let mut edit = None;
     let visible = painter.clip_rect();
-    painter.rect_filled(area, 0, SURFACE);
+    painter.rect_filled(area, 0, colors.canvas);
+    painter.rect_filled(
+        Rect::from_min_max(area.min, ruler.right_bottom()),
+        0,
+        colors.surface,
+    );
+    painter.text(
+        area.min + egui::vec2(14., RULER * 0.5),
+        egui::Align2::LEFT_CENTER,
+        "TRACKS",
+        FontId::monospace(11.),
+        MUTED,
+    );
     let tick_step: u64 = if state.zoom < 30.0 { 5 } else { 1 };
     let tick_first =
         frame_of(visible.left()) / u64::from(session.sample_rate) / tick_step * tick_step;
@@ -390,20 +414,41 @@ fn draw_grid(ui: &mut egui::Ui, session: &Session, state: &mut View<'_>) -> Opti
             continue;
         }
         painter.hline(area.x_range(), row.top(), Stroke::new(1.0_f32, BORDER));
+        let ink = crate::design::lane_ink(index);
         let header = Rect::from_min_size(row.min, egui::vec2(HEAD, ROW));
         painter.rect_filled(
             header.shrink(1.0),
             2,
             if Some(track.id) == *state.selected_track {
-                RAISED
+                colors.raised
             } else {
-                SURFACE
+                colors.surface
             },
         );
-        let track_button = egui::Button::new(&track.name).truncate().frame(false);
+        painter.rect_filled(
+            Rect::from_min_size(header.min + egui::vec2(1., 6.), egui::vec2(3., ROW - 12.)),
+            2,
+            ink,
+        );
+        let kind = match track.kind {
+            TrackKind::Audio => "AUDIO",
+            TrackKind::Drums => "DRUMS",
+            TrackKind::Synth => "SYNTH",
+            TrackKind::Bus => "BUS",
+        };
+        painter.text(
+            header.min + egui::vec2(14., ROW - 12.),
+            egui::Align2::LEFT_CENTER,
+            format!("{:02}  /  {kind}", index + 1),
+            FontId::monospace(10.),
+            ink,
+        );
+        let track_button = egui::Button::new(RichText::new(&track.name).strong())
+            .truncate()
+            .frame(false);
         let title = Rect::from_min_size(
-            header.min + egui::vec2(6.0, 8.0),
-            egui::vec2(HEAD - 66.0, 34.0),
+            header.min + egui::vec2(6.0, 3.0),
+            egui::vec2(HEAD - 66.0, 28.0),
         );
         if ui.put(title, track_button).clicked() && !state.busy {
             *state.selected_track = Some(track.id);
@@ -471,44 +516,109 @@ fn draw_grid(ui: &mut egui::Ui, session: &Session, state: &mut View<'_>) -> Opti
                 edit = Some(Edit::Move(clip.id, drag.position));
             }
             let selected = Some(clip.id) == *state.selected_clip;
-            let color = if track.muted || !clip.audible() {
-                RAISED
-            } else if selected {
-                PURPLE
+            let live = !track.muted && clip.audible();
+            let color = if live {
+                ink.gamma_multiply(if selected { 0.48 } else { 0.32 })
             } else {
-                Color32::from_rgb(58, 45, 95)
+                colors.raised
             };
             painter.rect_filled(rect, 4, color);
             painter.rect_stroke(
                 rect,
                 4,
-                Stroke::new(1.0_f32, if selected { BLUE } else { BORDER }),
+                Stroke::new(
+                    1.0_f32,
+                    if selected {
+                        Color32::WHITE
+                    } else {
+                        ink.gamma_multiply(0.65)
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
+            let view = rect.shrink(1.0).intersect(visible);
+            if view.is_positive() {
+                match state.waveforms.get(clip.asset, project, ui.ctx()) {
+                    Some(Ok(peaks)) => {
+                        let wave = painter.with_clip_rect(view);
+                        let mid = rect.center().y + 6.0;
+                        let height = (rect.height() - 17.0) * 0.5;
+                        for x in (view.left().ceil() as i32..view.right().ceil() as i32).step_by(2)
+                        {
+                            let sample = |px: f32| {
+                                clip.source_start
+                                    + (((px - rect.left()).max(0.0) as f64 / points_per_frame)
+                                        as u64)
+                                        .min(length)
+                            };
+                            let from = sample(x as f32);
+                            let until = sample(x as f32 + 2.0)
+                                .max(from + 1)
+                                .min(clip.source_start + length);
+                            let [lo, hi] = peaks.range(from, until);
+                            wave.vline(
+                                x as f32,
+                                mid - hi * height..=mid - lo * height + 0.7,
+                                Stroke::new(1.3_f32, if live { ink } else { MUTED }),
+                            );
+                        }
+                    }
+                    Some(Err(reason)) => {
+                        response.clone().on_hover_text(reason);
+                        painter.with_clip_rect(view).text(
+                            rect.left_bottom() + egui::vec2(4., -3.),
+                            egui::Align2::LEFT_BOTTOM,
+                            "Waveform unavailable",
+                            FontId::proportional(10.),
+                            MUTED,
+                        );
+                    }
+                    None => {}
+                }
+            }
             if rect.width() > 18.0 {
                 painter.with_clip_rect(rect.intersect(visible)).text(
-                    rect.left_center() + egui::vec2(8.0, 0.0),
+                    rect.left_top() + egui::vec2(6.0, 8.0),
                     egui::Align2::LEFT_CENTER,
                     &asset.name,
                     FontId::proportional(13.0),
-                    if selected && !track.muted {
-                        CANVAS
-                    } else {
-                        Color32::WHITE
-                    },
+                    Color32::WHITE,
                 );
             }
         }
+        if let (Some(first), Some(last)) = (
+            track.notes.iter().map(|n| n.start).min(),
+            track.notes.iter().map(|n| n.start + n.frames).max(),
+        ) {
+            let base = Rect::from_min_max(
+                egui::pos2(x_of(first), y + 6.),
+                egui::pos2(x_of(last), y + ROW - 6.),
+            );
+            let shade = if track.muted { MUTED } else { ink };
+            painter.rect_filled(base, 4, shade.gamma_multiply(0.20));
+            painter.rect_stroke(
+                base,
+                4,
+                Stroke::new(1.0_f32, shade.gamma_multiply(0.55)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let pitches = track
+            .notes
+            .iter()
+            .fold((127, 0), |(lo, hi), n| (lo.min(n.key), hi.max(n.key)));
         for note in &track.notes {
             let x = x_of(note.start);
             let right = x_of(note.start + note.frames);
-            let offset = f32::from(127 - note.key) / 127.0 * (ROW - 15.0);
+            let offset = f32::from(pitches.1 - note.key + 1)
+                / f32::from((pitches.1 - pitches.0).saturating_add(2))
+                * (ROW - 20.);
             let rect = Rect::from_min_max(
                 egui::pos2(x, y + 6.0 + offset),
                 egui::pos2(right.max(x + 2.0), y + 9.0 + offset),
             );
             if rect.intersects(visible) {
-                painter.rect_filled(rect, 1, if track.muted { MUTED } else { BLUE });
+                painter.rect_filled(rect, 1, if track.muted { MUTED } else { ink });
             }
         }
         for point in &track.gain_points {
@@ -528,6 +638,16 @@ fn draw_grid(ui: &mut egui::Ui, session: &Session, state: &mut View<'_>) -> Opti
     } else {
         *state.cursor
     };
+    for section in &session.sections {
+        let x = x_of(section.frame);
+        if x >= visible.left() && x < visible.right() {
+            painter.rect_filled(
+                Rect::from_min_size(egui::pos2(x, ruler.bottom() - 4.), egui::vec2(18., 3.)),
+                1,
+                colors.accent,
+            );
+        }
+    }
     painter.vline(
         x_of(cursor),
         area.y_range(),

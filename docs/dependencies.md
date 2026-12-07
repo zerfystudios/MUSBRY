@@ -25,6 +25,12 @@ OpenLab's proposed core license is AGPL-3.0-or-later. Final selection and any co
 | tempfile 3.27.0 | Sync staged files on the target volume, replace manifests atomically and publish new WAVs without clobbering an existing file. [tempfile](https://github.com/Stebalien/tempfile). |
 | rfd 0.17.2 | Native Windows open and save dialogs with window ownership and no default backend features. MIT. [rfd](https://github.com/PolyMeilex/rfd). |
 
+## Creative studio additions
+
+The audio analysis worker uses pinned ebur128 0.1.10 (MIT) with integrated loudness, true peak, sample peak and the bounded histogram option. Mono and stereo files are measured with their actual layout. Windows executable resources are compiled at build time by winresource 0.1.34 (MIT), with default features disabled. The build uses the installed Windows SDK. The dependency lock advances pin-project-lite from yanked 0.2.18 to 0.2.19. [Meter API](https://docs.rs/ebur128/0.1.10/ebur128/struct.EbuR128.html) · [Windows resource compiler helper](https://docs.rs/winresource/0.1.34/winresource/)
+
+The monophonic pitch estimator is an original implementation of a normalized difference method inspired by YIN. It runs locally and loads no model or external audio. The Night Drive MIDI parts, cover artwork and application icon were authored for this project. [De Cheveigné and Kawahara, 2002](https://pubmed.ncbi.nlm.nih.gov/12002874/)
+
 ## M2 and M3 additions
 
 Midly 0.5.3 provides strict Standard MIDI File parsing and writing with default parallel parsing disabled. The locked release declares Unlicense. The Windows dependency policy allows that license for Midly. CLAP Extensions 0.2.0 supplies the audio-port queries in the isolated offline worker and declares MIT OR Apache-2.0. [Midly](https://github.com/kovaxis/midly) · [Clack](https://github.com/prokopyl/clack)

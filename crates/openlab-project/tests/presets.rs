@@ -1,0 +1,37 @@
+use openlab_dsp::{Insert, PRESETS};
+use openlab_project::{read_preset, write_preset};
+use std::fs;
+#[test]
+fn stock_chain_preserves_order_and_bypass_and_rejects_unknown_or_oversized_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Vocal.olpreset");
+    let rack: Vec<_> = PRESETS
+        .iter()
+        .enumerate()
+        .map(|(i, (_, settings))| Insert {
+            enabled: i % 2 == 0,
+            settings: *settings,
+        })
+        .collect();
+    write_preset(&path, &rack).unwrap();
+    assert!(write_preset(&path, &rack).is_err());
+    assert_eq!(read_preset(&path).unwrap(), rack);
+    let good: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (pointer, value) in [
+        ("/schema_version", 2.into()),
+        ("/nodes/0/version", 99.into()),
+        ("/nodes/0/physical/hz", 0.into()),
+        ("/routing", "unknown".into()),
+    ] {
+        let mut changed = good.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(read_preset(&path).is_err());
+    }
+    let mut changed = good;
+    changed["nodes"][0]["physical"]["external_state"] = "../state".into();
+    fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(read_preset(&path).is_err());
+    fs::write(&path, vec![b' '; 128 * 1024 + 1]).unwrap();
+    assert!(read_preset(&path).is_err());
+}

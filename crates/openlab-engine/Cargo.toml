@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 cpal.workspace = true
+ebur128 = "=0.1.10"
 openlab-core.workspace = true
 openlab-dsp.workspace = true
 openlab-project.workspace = true

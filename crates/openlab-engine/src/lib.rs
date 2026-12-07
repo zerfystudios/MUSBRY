@@ -1,13 +1,17 @@
 #![forbid(unsafe_code)]
 
+mod analysis;
+pub use analysis::{MixMetrics, analyze_reference, analyze_timeline};
 mod capture;
 mod instrument;
+mod melody;
+pub use melody::extract_melody;
 mod mix;
 mod playback;
 
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
-pub use mix::{ExportReport, export_wav};
+pub use mix::{ExportReport, export_wav, export_wav_with_gain};
 use openlab_project::Timeline;
 use std::{
     path::{Path, PathBuf},
@@ -55,6 +59,7 @@ struct StreamStats {
     failed: AtomicBool,
     frames: AtomicU64,
     peak_bits: AtomicU64,
+    live_peaks: [std::sync::atomic::AtomicU32; 2],
     callbacks: AtomicU64,
     min_block: AtomicU64,
     max_block: AtomicU64,
@@ -63,6 +68,12 @@ struct StreamStats {
 }
 
 impl StreamStats {
+    fn publish_levels(&self, levels: [f32; 2]) {
+        for (slot, value) in self.live_peaks.iter().zip(levels) {
+            slot.fetch_max(value.to_bits(), Relaxed);
+        }
+    }
+
     fn observe_block(&self, frames: usize, frame_ns: u128, callback_ns: u128) {
         if frames == 0 {
             return;
@@ -126,11 +137,27 @@ impl Operation {
     }
 
     pub fn play(path: PathBuf) -> Result<Self> {
-        Self::start(move |stop, stats| playback::play_file(path, stop, stats))
+        Self::audition_file(path, 1.0)
+    }
+
+    pub fn audition_file(path: PathBuf, gain: f32) -> Result<Self> {
+        Self::start(move |stop, stats| playback::play_file(path, gain, stop, stats))
     }
 
     pub fn play_timeline(path: PathBuf, timeline: Timeline) -> Result<Self> {
-        Self::start(move |stop, stats| playback::play(path, timeline, stop, stats))
+        Self::audition_mix(path, timeline, 1.0)
+    }
+
+    pub fn audition_mix(path: PathBuf, timeline: Timeline, gain: f32) -> Result<Self> {
+        Self::start(move |stop, stats| playback::play(path, timeline, gain, stop, stats))
+    }
+
+    /// Channel peaks observed by the native stream since the previous meter read.
+    pub fn take_levels(&self) -> [f32; 2] {
+        self.stats
+            .live_peaks
+            .each_ref()
+            .map(|v| f32::from_bits(v.swap(0, Relaxed)))
     }
 
     pub fn frames(&self) -> u64 {
@@ -220,6 +247,24 @@ fn finite_sample(sample: f32) -> f32 {
 mod tests {
     use super::finite_sample;
 
+    #[test]
+    fn meter_collects_separate_channel_peaks_between_reads() {
+        let stats = super::StreamStats::default();
+        stats.publish_levels([0.6, 0.1]);
+        stats.publish_levels([0.2, 0.8]);
+        let values = stats
+            .live_peaks
+            .each_ref()
+            .map(|a| f32::from_bits(a.swap(0, std::sync::atomic::Ordering::Relaxed)));
+        assert_eq!(values, [0.6, 0.8]);
+        stats.publish_levels([0.0, 0.0]);
+        assert!(
+            stats
+                .live_peaks
+                .iter()
+                .all(|p| p.load(std::sync::atomic::Ordering::Relaxed) == 0)
+        );
+    }
     #[test]
     fn preserves_float_headroom_and_removes_non_finite_and_subnormal_samples() {
         assert_eq!(finite_sample(1.25), 1.25);
