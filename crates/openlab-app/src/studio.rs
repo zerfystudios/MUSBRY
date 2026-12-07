@@ -28,6 +28,7 @@ use std::{
 pub struct Studio {
     project: Option<Project>,
     job: Option<Job>,
+    drum_preview: Option<Operation>,
     status: String,
     error: bool,
     recovered: Vec<Uuid>,
@@ -68,6 +69,14 @@ struct Take {
     name: String,
 }
 
+struct DrumImport {
+    track: Uuid,
+    replace: Option<u8>,
+    asset: Uuid,
+    media_path: PathBuf,
+    name: String,
+}
+
 enum Measurement {
     Mix(u64),
     Reference(workspaces::ReferenceFile),
@@ -91,6 +100,7 @@ enum Job {
     Record(Operation, Take, Option<LivePlayback>),
     Play(LivePlayback),
     Import(JoinHandle<Result<()>>, Take),
+    DrumImport(JoinHandle<Result<()>>, DrumImport),
     Export(JoinHandle<Result<ExportReport>>, PathBuf),
     MidiImport(JoinHandle<Result<Vec<Track>>>),
     MidiExport(JoinHandle<Result<()>>),
@@ -102,7 +112,7 @@ impl Job {
         match self {
             Self::Audition(op) | Self::Record(op, ..) => op.is_finished(),
             Self::Play(op) => op.is_finished(),
-            Self::Import(job, _) => job.is_finished(),
+            Self::Import(job, _) | Self::DrumImport(job, _) => job.is_finished(),
             Self::Export(job, _) | Self::Freeze(job, _, _) => job.is_finished(),
             Self::Analysis(job, _, _) => job.is_finished(),
             Self::PitchScan(job, _) => job.is_finished(),
@@ -116,6 +126,7 @@ impl Job {
 }
 
 enum Action {
+    Drum(crate::drums::Command),
     Vocal(crate::vocal::Command),
     Plugin(crate::plugins::Request),
     Melody,
@@ -150,6 +161,7 @@ impl Studio {
         let mut studio = Self {
             project: None,
             job: None,
+            drum_preview: None,
             status: "Ready".into(),
             error: false,
             recovered: Vec::new(),
@@ -187,6 +199,7 @@ impl Studio {
         self.selected_track = project.session().tracks.first().map(|t| t.id);
         crate::preferences::remember(&mut self.recent, &project.root().join("Project.openlab"));
         self.project = Some(project);
+        self.drum_preview = None;
         self.page = Page::Arrange;
         self.dock = None;
         self.vocal = crate::vocal::Vocal::default();
@@ -226,6 +239,7 @@ impl Studio {
 
     fn execute(&mut self, action: Action, frame: &eframe::Frame) -> Result<()> {
         if matches!(action, Action::Stop) {
+            self.drum_preview = None;
             match &self.job {
                 Some(Job::Audition(op)) => op.stop(),
                 Some(Job::Play(op)) => op.stop(),
@@ -260,6 +274,7 @@ impl Studio {
                     | Action::Redo
                     | Action::AddTrack(_)
                     | Action::DeleteTrack(_)
+                    | Action::Drum(crate::drums::Command::Preview { .. })
             ),
             Some(Job::Record(..)) => matches!(action, Action::Save),
             _ => false,
@@ -268,6 +283,51 @@ impl Studio {
             return Ok(());
         }
         match action {
+            Action::Drum(command) => {
+                use crate::drums::Command;
+                let project = self.project.as_ref().context("Project is closed")?;
+                match command {
+                    Command::Preview { track, key } => {
+                        let timeline = project.drum_preview(track, key)?;
+                        self.drum_preview = None;
+                        self.drum_preview = Some(Operation::audition_mix(
+                            project.root().to_owned(),
+                            timeline,
+                            0.8,
+                        )?);
+                    }
+                    Command::Import { track, replace } => {
+                        if let Some(path) = FileDialog::new()
+                            .set_parent(frame)
+                            .set_title("Load drum WAV")
+                            .add_filter("WAV audio", &["wav"])
+                            .pick_file()
+                        {
+                            let target = project.next_asset()?;
+                            let asset = target.id;
+                            let media_path = target.path.clone();
+                            let name = path.file_stem().map_or_else(
+                                || "Sample".into(),
+                                |name| name.to_string_lossy().into_owned(),
+                            );
+                            let worker = thread::Builder::new()
+                                .name("openlab-drum-import".into())
+                                .spawn(move || target.import_drum(&path))?;
+                            self.job = Some(Job::DrumImport(
+                                worker,
+                                DrumImport {
+                                    track,
+                                    replace,
+                                    asset,
+                                    media_path,
+                                    name,
+                                },
+                            ));
+                            self.set_status("Preparing drum sample");
+                        }
+                    }
+                }
+            }
             Action::Vocal(which) => {
                 use crate::vocal::Command;
                 let id = self.selected_clip.context("Select an audio clip")?;
@@ -625,6 +685,7 @@ impl Studio {
                 self.set_status("Playing");
             }
             Action::Record => {
+                self.drum_preview = None;
                 let project = self
                     .project
                     .as_ref()
@@ -797,6 +858,9 @@ impl Studio {
                     };
                     let mut track = Track::new(format!("{name} {}", session.tracks.len() + 1));
                     track.kind = kind;
+                    if kind == TrackKind::Drums {
+                        track.drum_channels = Some(openlab_core::DrumChannel::defaults(&[]));
+                    }
                     let id = track.id;
                     session.tracks.push(track);
                     Ok(id)
@@ -996,6 +1060,27 @@ impl Studio {
                 op.wait()?;
                 self.set_status("Playback ended");
             }
+            Job::DrumImport(worker, sample) => {
+                worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Drum sample import worker stopped"))??;
+                let attached = self
+                    .project
+                    .as_mut()
+                    .context("Project closed")?
+                    .attach_drum_sample(sample.track, sample.replace, sample.asset, sample.name);
+                let key = match attached {
+                    Ok(key) => key,
+                    Err(error) => {
+                        std::fs::remove_file(sample.media_path).with_context(|| {
+                            format!("{error:#}. Could not remove the rejected drum import")
+                        })?;
+                        return Err(error);
+                    }
+                };
+                self.editors.drum.selected = Some((sample.track, key));
+                self.set_status("Drum sample loaded");
+            }
             Job::Import(worker, take) => {
                 worker
                     .join()
@@ -1070,6 +1155,17 @@ impl eframe::App for Studio {
             self.applied_theme = Some(self.theme);
         }
         let colors = self.theme.colors();
+        if self
+            .drum_preview
+            .as_ref()
+            .is_some_and(Operation::is_finished)
+            && let Err(error) = self.drum_preview.take().unwrap().wait()
+        {
+            self.fail(error);
+        }
+        if self.drum_preview.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
         if self.job.as_ref().is_some_and(Job::finished) {
             let job = self.job.take().unwrap();
             if let Err(error) = self.complete(job) {
@@ -1116,7 +1212,10 @@ impl eframe::App for Studio {
         self.meter = match &self.job {
             Some(Job::Audition(op) | Job::Record(op, ..)) => meter(self.meter, op.take_levels()),
             Some(Job::Play(op)) => meter(self.meter, op.take_levels()),
-            _ => [0.; 2],
+            _ => self
+                .drum_preview
+                .as_ref()
+                .map_or([0.; 2], |op| meter(self.meter, op.take_levels())),
         };
         self.backing_meter = match &self.job {
             Some(Job::Record(_, _, Some(op))) => meter(self.backing_meter, op.take_levels()),
@@ -1283,7 +1382,7 @@ impl eframe::App for Studio {
                                 ui.horizontal(|ui| {
                                     if design::transport(ui, Rewind, !editing_blocked, false) { seek_to = 0; }
                                     if design::transport(ui, Play, !busy && has_audio, output_active) { action = Some(Action::Play); }
-                                    if design::transport(ui, Stop, recording || output_active, false) { action = Some(Action::Stop); }
+                                    if design::transport(ui, Stop, recording || output_active || self.drum_preview.is_some(), false) { action = Some(Action::Stop); }
                                     if design::transport(ui, Record, !busy, recording) { action = Some(Action::Record); }
                                     ui.label(RichText::new(timeline::time_label(cursor, rate))
                                         .monospace().color(colors.accent).size(17.0));
@@ -1687,16 +1786,24 @@ impl eframe::App for Studio {
         if let Some(project) = &mut self.project
             && matches!(self.page, Page::Arrange | Page::Console)
             && let Some(track) = self.selected_track
-            && let Err(error) = editors::show(
+        {
+            let view = editors::View {
+                cursor,
+                busy: editing_blocked,
+                browse_blocked: busy,
+            };
+            match editors::show(
                 ctx,
                 project,
                 track,
-                cursor,
-                editing_blocked,
+                view,
                 &mut self.editors,
-            )
-        {
-            self.fail(error);
+                &mut self.waves,
+            ) {
+                Ok(Some(command)) => action = Some(Action::Drum(command)),
+                Ok(None) => {}
+                Err(error) => self.fail(error),
+            }
         }
         if seek_to != cursor {
             self.cursor = seek_to;

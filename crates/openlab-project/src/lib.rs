@@ -8,7 +8,8 @@ mod session;
 mod stream;
 
 pub use session::{
-    AssetTarget, LiveTimeline, OpenedProject, Project, RenderClip, RenderTrack, Timeline,
+    AssetTarget, LiveTimeline, OpenedProject, Project, RenderClip, RenderDrum, RenderTrack,
+    Timeline,
 };
 pub use stream::{WavInfo, WavInput};
 

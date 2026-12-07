@@ -223,6 +223,7 @@ fn same_graph(old: &LiveTimeline, new: &LiveTimeline) -> bool {
             a.kind == b.kind
                 && a.clips == b.clips
                 && a.notes == b.notes
+                && a.drums == b.drums
                 && a.inserts == b.inserts
                 && a.output == b.output
                 && a.end == b.end

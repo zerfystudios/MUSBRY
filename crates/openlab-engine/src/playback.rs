@@ -32,6 +32,7 @@ pub(super) fn play_file(
                 channels: info.channels,
             }],
             notes: Vec::new(),
+            drums: None,
             inserts: Vec::new(),
             gain_points: Vec::new(),
             gain_db: 0.0,

@@ -11,7 +11,8 @@ pub struct Editors {
     pub automation: bool,
     pub midi: bool,
     automation_db: f32,
-    bar: u32,
+    pub(crate) bar: u32,
+    pub(crate) drum: crate::drums::Inspector,
     pub bpm: u32,
     octave: u8,
     note: Option<(Uuid, usize, Note, Note)>,
@@ -25,6 +26,7 @@ impl Default for Editors {
             midi: false,
             automation_db: 0.0,
             bar: 1,
+            drum: crate::drums::Inspector::default(),
             bpm: 120,
             octave: 4,
             note: None,
@@ -32,22 +34,33 @@ impl Default for Editors {
     }
 }
 
+pub struct View {
+    pub cursor: Frame,
+    pub busy: bool,
+    pub browse_blocked: bool,
+}
+
 pub fn show(
     ctx: &egui::Context,
     project: &mut Project,
     id: Uuid,
-    cursor: Frame,
-    busy: bool,
+    view: View,
     state: &mut Editors,
-) -> Result<()> {
-    let frozen = track(project, id)?.frozen.is_some();
+    waves: &mut crate::waveforms::Waveforms,
+) -> Result<Option<crate::drums::Command>> {
+    let track = track(project, id)?;
+    let frozen = track.frozen.is_some();
+    let kind = track.kind;
     if state.automation {
-        automation(ctx, project, id, cursor, busy, state)?;
+        automation(ctx, project, id, view.cursor, view.busy, state)?;
     }
     if state.midi && !frozen {
-        midi(ctx, project, id, busy, state)?;
+        if kind == TrackKind::Drums {
+            return crate::drums::show(ctx, project, id, state, view, waves);
+        }
+        midi(ctx, project, id, view.busy, state)?;
     }
-    Ok(())
+    Ok(None)
 }
 
 fn track(project: &Project, id: Uuid) -> Result<&Track> {
@@ -151,151 +164,144 @@ fn midi(
     let rate = project.session().sample_rate;
     let mut open = state.midi;
     let mut action = None;
-    let drums = track.kind == TrackKind::Drums;
-    egui::Window::new(if drums {
-        "Drum sequencer"
-    } else {
-        "Piano roll"
-    })
-    .id(egui::Id::new("note_editor"))
-    .open(&mut open)
-    .default_width(630.0)
-    .vscroll(true)
-    .show(ctx, |ui| {
-        ui.label(RichText::new(&track.name).strong());
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Grid");
-                ui.add(
-                    egui::DragValue::new(&mut state.bpm)
-                        .range(40..=240)
-                        .suffix(" BPM"),
-                );
-                let step = Frame::from(rate) * 60 / (Frame::from(state.bpm) * 4);
-                let bar = step * 16;
-                let max_bar = (MAX_TIMELINE_FRAMES / bar) as u32;
-                state.bar = state.bar.min(max_bar);
-                ui.add(
-                    egui::DragValue::new(&mut state.bar)
-                        .range(1..=max_bar)
-                        .prefix("Bar "),
-                );
-                if !drums {
+    egui::Window::new("Piano roll")
+        .id(egui::Id::new("note_editor"))
+        .open(&mut open)
+        .default_width(630.0)
+        .vscroll(true)
+        .show(ctx, |ui| {
+            ui.label(RichText::new(&track.name).strong());
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Grid");
+                    ui.add(
+                        egui::DragValue::new(&mut state.bpm)
+                            .range(40..=240)
+                            .suffix(" BPM"),
+                    );
+                    let step = Frame::from(rate) * 60 / (Frame::from(state.bpm) * 4);
+                    let bar = step * 16;
+                    let max_bar = (MAX_TIMELINE_FRAMES / bar) as u32;
+                    state.bar = state.bar.min(max_bar);
+                    ui.add(
+                        egui::DragValue::new(&mut state.bar)
+                            .range(1..=max_bar)
+                            .prefix("Bar "),
+                    );
                     ui.add(
                         egui::DragValue::new(&mut state.octave)
                             .range(0..=8)
                             .prefix("Octave "),
                     );
-                }
-            });
-            let step = Frame::from(rate) * 60 / (Frame::from(state.bpm) * 4);
-            let begin = Frame::from(state.bar - 1) * step * 16;
-            let end = begin + step * 16;
-            let keys: Vec<u8> = if drums {
-                vec![36, 38, 42, 39]
-            } else {
+                });
+                let step = Frame::from(rate) * 60 / (Frame::from(state.bpm) * 4);
+                let begin = Frame::from(state.bar - 1) * step * 16;
+                let end = begin + step * 16;
                 let low = (state.octave + 1) * 12;
-                (low..low + 12).rev().collect()
-            };
-            let mut cells = [[None; 16]; 128];
-            for (index, note) in track.notes.iter().enumerate() {
-                if note.start >= end || note.start + note.frames <= begin {
-                    continue;
-                }
-                let from = ((note.start.max(begin) - begin) / step) as usize;
-                let to = ((note.start + note.frames - begin).div_ceil(step) as usize).min(16);
-                for cell in &mut cells[usize::from(note.key)][from..to] {
-                    cell.get_or_insert(index);
-                }
-            }
-            egui::Grid::new("note_cells")
-                .spacing(Vec2::new(3.0, 3.0))
-                .show(ui, |ui| {
-                    ui.label("Step");
-                    for step in 1..=16 {
-                        ui.monospace(format!("{step:02}"));
+                let keys = (low..low + 12).rev();
+                let mut cells = [[None; 16]; 128];
+                for (index, note) in track.notes.iter().enumerate() {
+                    if note.start >= end || note.start + note.frames <= begin {
+                        continue;
                     }
-                    ui.end_row();
-                    for key in keys {
-                        let name = key_name(key, drums);
-                        ui.monospace(&name);
-                        for (column, &cell) in cells[usize::from(key)].iter().enumerate() {
-                            let color = if cell.is_some() {
-                                PURPLE
-                            } else if column % 4 == 0 {
-                                BLUE.gamma_multiply(0.42)
-                            } else {
-                                RAISED
-                            };
-                            let label = format!("{name} step {}", column + 1);
-                            let response = ui.add(
-                                egui::Button::new(if cell.is_some() { "•" } else { "" })
-                                    .fill(color)
-                                    .min_size(Vec2::splat(23.0)),
-                            );
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::WidgetType::Button, !busy, &label)
-                            });
-                            if response.on_hover_text(&label).clicked() {
-                                if let Some(index) = cell {
-                                    let note = track.notes[index];
-                                    state.note = Some((id, index, note, note));
+                    let from = ((note.start.max(begin) - begin) / step) as usize;
+                    let to = ((note.start + note.frames - begin).div_ceil(step) as usize).min(16);
+                    for cell in &mut cells[usize::from(note.key)][from..to] {
+                        cell.get_or_insert(index);
+                    }
+                }
+                egui::Grid::new("note_cells")
+                    .spacing(Vec2::new(3.0, 3.0))
+                    .show(ui, |ui| {
+                        ui.label("Step");
+                        for step in 1..=16 {
+                            ui.monospace(format!("{step:02}"));
+                        }
+                        ui.end_row();
+                        for key in keys {
+                            let name = key_name(key);
+                            ui.monospace(&name);
+                            for (column, &cell) in cells[usize::from(key)].iter().enumerate() {
+                                let color = if cell.is_some() {
+                                    PURPLE
+                                } else if column % 4 == 0 {
+                                    BLUE.gamma_multiply(0.42)
                                 } else {
-                                    let start = begin + column as Frame * step;
-                                    let frames = step.min(
-                                        MAX_TIMELINE_FRAMES
-                                            .saturating_sub(start + release_frames(rate)),
-                                    );
-                                    if frames > 0 {
-                                        action = Some(NoteEdit::Add(Note {
-                                            start,
-                                            frames,
-                                            key,
-                                            velocity: 100,
-                                        }));
+                                    RAISED
+                                };
+                                let label = format!("{name} step {}", column + 1);
+                                let response = ui.add(
+                                    egui::Button::new(if cell.is_some() { "•" } else { "" })
+                                        .fill(color)
+                                        .min_size(Vec2::splat(23.0)),
+                                );
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        !busy,
+                                        &label,
+                                    )
+                                });
+                                if response.on_hover_text(&label).clicked() {
+                                    if let Some(index) = cell {
+                                        let note = track.notes[index];
+                                        state.note = Some((id, index, note, note));
+                                    } else {
+                                        let start = begin + column as Frame * step;
+                                        let frames = step.min(
+                                            MAX_TIMELINE_FRAMES
+                                                .saturating_sub(start + release_frames(rate)),
+                                        );
+                                        if frames > 0 {
+                                            action = Some(NoteEdit::Add(Note {
+                                                start,
+                                                frames,
+                                                key,
+                                                velocity: 100,
+                                            }));
+                                        }
                                     }
                                 }
                             }
+                            ui.end_row();
                         }
-                        ui.end_row();
-                    }
-                });
-            if let Some((owner, index, original, draft)) = state.note.as_mut()
-                && *owner == id
-                && track.notes.get(*index) == Some(original)
-            {
-                ui.separator();
-                ui.label(format!(
-                    "{} · {}",
-                    key_name(draft.key, drums),
-                    time_label(draft.start, rate)
-                ));
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut draft.velocity)
-                            .range(1..=127)
-                            .prefix("Velocity "),
-                    );
-                    let limit = MAX_TIMELINE_FRAMES - release_frames(rate) - draft.start;
-                    ui.add(
-                        egui::DragValue::new(&mut draft.frames)
-                            .range(1..=limit)
-                            .prefix("Length ")
-                            .suffix(" frames"),
-                    );
-                    if ui
-                        .add_enabled(draft != original, egui::Button::new("Apply note"))
-                        .clicked()
-                    {
-                        action = Some(NoteEdit::Apply(*index, *draft));
-                    }
-                    if ui.button("Remove note").clicked() {
-                        action = Some(NoteEdit::Remove(*index));
-                    }
-                });
-            }
+                    });
+                if let Some((owner, index, original, draft)) = state.note.as_mut()
+                    && *owner == id
+                    && track.notes.get(*index) == Some(original)
+                {
+                    ui.separator();
+                    ui.label(format!(
+                        "{} · {}",
+                        key_name(draft.key),
+                        time_label(draft.start, rate)
+                    ));
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut draft.velocity)
+                                .range(1..=127)
+                                .prefix("Velocity "),
+                        );
+                        let limit = MAX_TIMELINE_FRAMES - release_frames(rate) - draft.start;
+                        ui.add(
+                            egui::DragValue::new(&mut draft.frames)
+                                .range(1..=limit)
+                                .prefix("Length ")
+                                .suffix(" frames"),
+                        );
+                        if ui
+                            .add_enabled(draft != original, egui::Button::new("Apply note"))
+                            .clicked()
+                        {
+                            action = Some(NoteEdit::Apply(*index, *draft));
+                        }
+                        if ui.button("Remove note").clicked() {
+                            action = Some(NoteEdit::Remove(*index));
+                        }
+                    });
+                }
+            });
         });
-    });
     state.midi = open;
     if let Some(action) = action {
         let index = track.notes.len();
@@ -315,17 +321,7 @@ fn midi(
     Ok(())
 }
 
-fn key_name(key: u8, drums: bool) -> String {
-    if drums {
-        return match key {
-            36 => "Kick",
-            38 => "Snare",
-            42 => "Closed hat",
-            39 => "Clap",
-            _ => "Drum",
-        }
-        .into();
-    }
+fn key_name(key: u8) -> String {
     let pitches = [
         "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
     ];

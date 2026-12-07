@@ -1,7 +1,8 @@
 use crate::{WavInfo, WavInput};
 use anyhow::{Context, Result, ensure};
 use openlab_core::{
-    Asset, Frame, GainPoint, MAX_TIMELINE_FRAMES, Note, Session, Track, TrackKind, Uuid,
+    Asset, DrumChannel, DrumSource, Frame, GainPoint, MAX_DRUM_SAMPLE_SECONDS, MAX_TIMELINE_FRAMES,
+    Note, Session, Track, TrackKind, Uuid, stock_drum_frames,
 };
 use openlab_dsp::{Insert, Resampler, resampled_frames};
 use std::{
@@ -45,12 +46,19 @@ pub struct RenderTrack {
     pub kind: TrackKind,
     pub clips: Vec<RenderClip>,
     pub notes: Vec<Note>,
+    pub drums: Option<Vec<RenderDrum>>,
     pub inserts: Vec<Insert>,
     pub gain_db: f32,
     pub pan: f32,
     pub gain_points: Vec<GainPoint>,
     pub output: Option<usize>,
     pub end: Frame,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct RenderDrum {
+    pub channel: DrumChannel,
+    pub sample: Option<(PathBuf, WavInfo)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -432,16 +440,152 @@ impl Project {
             }
             (track.notes.clone(), track.inserts.clone())
         };
+        let drums = if track.frozen.is_none() {
+            track
+                .drum_channels
+                .as_ref()
+                .map(|channels| {
+                    channels
+                        .iter()
+                        .map(|channel| self.render_drum(channel))
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?
+        } else {
+            None
+        };
         Ok(RenderTrack {
             kind: track.kind,
             clips,
             notes,
+            drums,
             inserts,
             gain_db: track.gain_db,
             pan: track.pan,
             gain_points: track.gain_points.clone(),
             output,
             end: self.session.track_end(track),
+        })
+    }
+
+    fn render_drum(&self, channel: &DrumChannel) -> Result<RenderDrum> {
+        let sample = match channel.source {
+            DrumSource::Stock(_) => None,
+            DrumSource::Sample(id) => {
+                let asset = &self.session.assets[&id];
+                Some((
+                    self.media_file(id, asset)?,
+                    WavInfo {
+                        sample_rate: self.session.sample_rate,
+                        frames: asset.frames,
+                        channels: asset.channels,
+                    },
+                ))
+            }
+        };
+        Ok(RenderDrum {
+            channel: channel.clone(),
+            sample,
+        })
+    }
+
+    pub fn drum_preview(&self, id: Uuid, key: u8) -> Result<Timeline> {
+        let track = self
+            .session
+            .tracks
+            .iter()
+            .find(|track| track.id == id && track.kind == TrackKind::Drums)
+            .context("Drum track is missing")?;
+        let channels = track.drum_channels();
+        let mut channel = channels
+            .iter()
+            .find(|channel| channel.key == key)
+            .context("Drum channel is missing")?
+            .clone();
+        channel.muted = false;
+        let rate = self.session.sample_rate;
+        let frames = match channel.source {
+            DrumSource::Stock(voice) => stock_drum_frames(voice, rate),
+            DrumSource::Sample(asset) => self.session.assets[&asset].frames,
+        };
+        let end = channel.duration(frames);
+        let drums = Some(vec![self.render_drum(&channel)?]);
+        Ok(Timeline {
+            sample_rate: rate,
+            start: 0,
+            end,
+            tracks: vec![RenderTrack {
+                kind: TrackKind::Drums,
+                clips: Vec::new(),
+                notes: vec![Note {
+                    start: 0,
+                    frames: 1,
+                    key,
+                    velocity: 100,
+                }],
+                drums,
+                inserts: Vec::new(),
+                gain_db: 0.,
+                pan: 0.,
+                gain_points: Vec::new(),
+                output: None,
+                end,
+            }],
+        })
+    }
+
+    pub fn attach_drum_sample(
+        &mut self,
+        track: Uuid,
+        replace: Option<u8>,
+        id: Uuid,
+        name: String,
+    ) -> Result<u8> {
+        let info = self.asset_target(id)?.inspect()?;
+        let name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
+        let name = if name.trim().is_empty() {
+            "Sample".to_owned()
+        } else {
+            name
+        };
+        self.edit(|session| {
+            ensure!(
+                !session.assets.contains_key(&id),
+                "WAV is already in the project"
+            );
+            let track = session
+                .tracks
+                .iter_mut()
+                .find(|item| {
+                    item.id == track && item.kind == TrackKind::Drums && item.frozen.is_none()
+                })
+                .context("Choose an unfrozen drum track")?;
+            let key = if let Some(key) = replace {
+                track
+                    .edit_drum_channels()
+                    .iter_mut()
+                    .find(|channel| channel.key == key)
+                    .context("Drum channel is missing")?
+                    .change_source(DrumSource::Sample(id), name.clone());
+                key
+            } else {
+                let key = track
+                    .free_drum_key()
+                    .context("All 128 drum channels are assigned")?;
+                let mut channel = DrumChannel::stock(key, key);
+                channel.change_source(DrumSource::Sample(id), name.clone());
+                track.edit_drum_channels().push(channel);
+                key
+            };
+            session.assets.insert(
+                id,
+                Asset {
+                    name,
+                    frames: info.frames,
+                    channels: info.channels,
+                },
+            );
+            Ok(key)
         })
     }
 
@@ -532,6 +676,16 @@ fn push_history(stack: &mut VecDeque<Vec<u8>>, bytes: Vec<u8>) {
 
 impl AssetTarget {
     pub fn import(&self, source: &Path) -> Result<()> {
+        self.import_bounded(source, MAX_TIMELINE_FRAMES)
+    }
+
+    pub fn import_drum(&self, source: &Path) -> Result<()> {
+        let limit = Frame::from(self.sample_rate) * Frame::from(MAX_DRUM_SAMPLE_SECONDS);
+        self.import_bounded(source, limit)
+            .with_context(|| format!("Import a drum WAV up to {MAX_DRUM_SAMPLE_SECONDS} seconds"))
+    }
+
+    fn import_bounded(&self, source: &Path, limit: Frame) -> Result<()> {
         let directory = self.path.parent().context("Media file has no parent")?;
         safe_entry(directory, true)?;
         let mut file = File::open(source).with_context(|| format!("Read {}", source.display()))?;
@@ -542,16 +696,16 @@ impl AssetTarget {
         );
         let mut input = WavInput::open(source)?;
         let info = input.info();
+        let frames = resampled_frames(info.frames, info.sample_rate, self.sample_rate);
+        ensure!(
+            (1..=limit).contains(&frames),
+            "Converted WAV exceeds the supported length"
+        );
         let mut stage = NamedTempFile::new_in(directory)?;
         if info.sample_rate == self.sample_rate {
             std::io::copy(&mut file, &mut stage)?;
             stage.flush()?;
         } else {
-            let frames = resampled_frames(info.frames, info.sample_rate, self.sample_rate);
-            ensure!(
-                (1..=MAX_TIMELINE_FRAMES).contains(&frames),
-                "Converted WAV frame count is outside the timeline limit"
-            );
             let mut writer =
                 crate::RecordingWav::from_file(stage.reopen()?, self.sample_rate, info.channels)?;
             let mut converter = Resampler::new(info.sample_rate, self.sample_rate)?;

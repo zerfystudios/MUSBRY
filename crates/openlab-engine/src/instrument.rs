@@ -1,5 +1,7 @@
-use openlab_core::{Frame, Note, TrackKind, release_frames};
+use crate::drums::Drum;
+use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Note, TrackKind, release_frames};
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 pub struct Voice {
     note: Note,
@@ -7,6 +9,7 @@ pub struct Voice {
     hz: f64,
     kind: TrackKind,
     end: Frame,
+    drum_sample: Option<Arc<Drum>>,
 }
 
 impl Voice {
@@ -17,6 +20,7 @@ impl Voice {
             rate: f64::from(rate),
             hz: 440.0 * 2_f64.powf((f64::from(note.key) - 69.0) / 12.0),
             end: note.start + note.frames + release_frames(rate),
+            drum_sample: None,
         }
     }
 
@@ -27,8 +31,18 @@ impl Voice {
         self.end
     }
 
-    pub fn sample(&self, frame: Frame) -> f64 {
+    pub fn sampled_drum(note: Note, rate: u32, sound: Arc<Drum>) -> Self {
+        let mut voice = Self::new(note, TrackKind::Drums, rate);
+        voice.end = (note.start + sound.duration()).min(MAX_TIMELINE_FRAMES);
+        voice.drum_sample = Some(sound);
+        voice
+    }
+
+    pub fn sample(&self, frame: Frame) -> [f64; 2] {
         let offset = frame - self.note.start;
+        if let Some(drum) = &self.drum_sample {
+            return drum.sample(offset, self.note.velocity);
+        }
         let t = offset as f64 / self.rate;
         let gate = self.note.frames as f64 / self.rate;
         let release = ((self.end - frame) as f64
@@ -51,7 +65,7 @@ impl Voice {
         } else {
             0.0
         };
-        signal * release * velocity
+        [signal * release * velocity; 2]
     }
 
     fn drum(&self, frame: Frame, t: f64) -> f64 {
@@ -62,6 +76,14 @@ impl Voice {
             35 | 36 => {
                 let phase = TAU * (48.0 * t + 2.6 * (1.0 - (-42.0 * t).exp()));
                 0.63 * phase.sin() * (-22.0 * t).exp() + 0.10 * bright * (-280.0 * t).exp()
+            }
+            37 => {
+                0.46 * bright * (-190.0 * t).exp()
+                    + 0.25 * (TAU * 670.0 * t).sin() * (-82.0 * t).exp()
+            }
+            45 => {
+                0.42 * (TAU * (78.0 * t + 0.75 * (1. - (-32.0 * t).exp()))).sin()
+                    * (-19.0 * t).exp()
             }
             38 | 40 => 0.35 * (0.78 * noise + 0.22 * (TAU * 178.0 * t).sin()) * (-34.0 * t).exp(),
             39 => {

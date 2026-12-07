@@ -1,10 +1,11 @@
-use crate::finite_sample;
 use crate::instrument::Voice;
+use crate::{drums::Drum, finite_sample};
 use anyhow::{Context, Result, ensure};
 use openlab_core::{Frame, GainPoint, MAX_TIMELINE_FRAMES, TrackKind};
 use openlab_dsp::{Processor, db_gain};
 use openlab_project::{RecordingWav, RenderClip, Timeline, WavInput};
 use std::path::Path;
+use std::sync::Arc;
 use tempfile::NamedTempFile;
 
 pub(crate) const BLOCK: usize = 1024;
@@ -128,11 +129,34 @@ impl Mixer {
                 tail = tail.saturating_add(insert.settings.tail(timeline.sample_rate));
             }
             has_state |= !processors.is_empty();
-            let mut voices: Vec<_> = track
-                .notes
-                .into_iter()
-                .map(|note| Voice::new(note, track.kind, timeline.sample_rate))
-                .collect();
+            let rate = timeline.sample_rate;
+            let mut voices: Vec<_> = if let Some(drums) = track.drums {
+                let mut kit: [Option<Arc<Drum>>; 128] = std::array::from_fn(|_| None);
+                let mut used = [false; 128];
+                for note in &track.notes {
+                    used[usize::from(note.key)] = true;
+                }
+                for drum in drums {
+                    let key = usize::from(drum.channel.key);
+                    if used[key] && !drum.channel.muted {
+                        kit[key] = Some(Arc::new(Drum::load(drum, rate)?));
+                    }
+                }
+                track
+                    .notes
+                    .iter()
+                    .filter_map(|&note| {
+                        let sound = kit[usize::from(note.key)].as_ref()?.clone();
+                        Some(Voice::sampled_drum(note, rate, sound))
+                    })
+                    .collect()
+            } else {
+                track
+                    .notes
+                    .into_iter()
+                    .map(|note| Voice::new(note, track.kind, rate))
+                    .collect()
+            };
             voices.sort_unstable_by_key(Voice::start);
             if let Some(voice) = voices.first() {
                 first_source = first_source.min(voice.start());
@@ -349,10 +373,10 @@ impl Lane {
             let start = voice.start().max(position);
             let end = voice.end().min(block_end);
             for frame in start..end {
-                let value = voice.sample(frame);
+                let [left, right] = voice.sample(frame);
                 let output = &mut self.bus[(frame - position) as usize];
-                output[0] += value;
-                output[1] += value;
+                output[0] += left;
+                output[1] += right;
             }
         }
     }

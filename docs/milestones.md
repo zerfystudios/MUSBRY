@@ -46,13 +46,14 @@
 ## M3 — Stock instruments, effects and host
 
 - [x] Add an editable stock rack with six tested processors, eight factory settings, reorder, bypass and project recall.
-- [x] Add a polyphonic synth, procedural drum voices, a piano grid and four-pad drum sequencer.
+- [x] Add a polyphonic synth, procedural drum voices and a piano grid.
+- [x] Add a 16-step drum rack with expandable stock and project-owned WAV channels, a sampler inspector, preview, and live and offline playback.
 - [x] Validate isolated stereo WAV processing with real VST3 and CLAP effects and rerun all 30 module scans.
 - [x] Import Windows x64 VST3/CLAP modules from the native browser and print compatible effects to a reversible clip render.
 - [x] Add original stock chains and expose the rack from the track header and dock.
 - [x] Show editable processor cards and provide the seven-stage Laroi and midwxst vocal racks with native dynamics, EQ, delay and room effects.
 - [x] Give the arrangement a compact transport, pinned track column, a bar/time ruler and a workspace strip with a collapsible editor dock.
-- [ ] Complete the stock catalog and preset library, sampler, factory sounds, instrument modulation and full piano-roll/drum editing.
+- [ ] Complete the stock catalog and preset library, melodic sampler, factory sounds, instrument modulation and full piano-roll/drum editing.
 - [ ] Add timeline VST3/CLAP insert and instrument hosting, native editors, state, automation, latency compensation, routing, real-time isolation and the G3 validation matrix.
 
 ## M4 — Songwriting, customization and migration

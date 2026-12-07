@@ -48,7 +48,7 @@ This build uses the Windows default audio devices. The project starts at the def
 
 - Select a clip and set the playhead to split, trim, or move it. **Clip edit** also offers short fades and duplication. Record again at the same frame on an audio track to add an alternate under **Takes**.
 - Select a track for pan, solo, gain automation, and inserts. Add a **Bus** from **Add track** and choose it in another track’s **Output** menu. **Freeze track** prints the originals and inserts to a managed WAV while leaving mixer controls available. **Unfreeze** restores the live sources.
-- Add a **Synth track** or **Drum track** and click the grid to create notes. Select an occupied cell to set length or velocity. The **MIDI** menu imports and exports Standard MIDI Files.
+- Add a **Synth track** to open the piano roll, or add a **Drum track** to open the 16-step rack. Click a drum step to toggle it and right-click a lit step to set velocity. Use **Add stock sound** or **Add WAV channel** to expand the kit. Click a channel’s sound name to preview it, replace its source, and edit it in the sampler. The **MIDI** menu imports and exports Standard MIDI Files. [Drum sampler controls](docs/drum-sampler.md)
 - Click a track header and press **Delete** to remove the track. Press **Ctrl+Z** or **Ctrl+Shift+Z** to undo or redo edits within the open session. OpenLab keeps all project-owned source WAVs.
 
 Run `openlab.exe --audio-check` to open the original standalone device diagnostic.

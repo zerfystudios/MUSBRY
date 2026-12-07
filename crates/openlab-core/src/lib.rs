@@ -1,6 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod drums;
 mod song;
+pub use drums::{
+    DrumChannel, DrumSource, MAX_DRUM_SAMPLE_FRAMES, MAX_DRUM_SAMPLE_SECONDS, STOCK_DRUMS,
+    stock_drum_frames, stock_drum_name,
+};
 pub use song::{SongSection, night_drive, song_sheet};
 
 use anyhow::{Context, Result, ensure};
@@ -10,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 pub const NOTE_RELEASE_MS: u64 = 60;
 // Leave header room in a classic RIFF file containing two float32 channels.
 pub const MAX_TIMELINE_FRAMES: Frame = (u32::MAX as Frame - 128) / 8;
@@ -58,6 +63,8 @@ pub struct Track {
     pub rack_name: Option<String>,
     #[serde(default)]
     pub notes: Vec<Note>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drum_channels: Option<Vec<DrumChannel>>,
     #[serde(default)]
     pub frozen: Option<Uuid>,
 }
@@ -190,6 +197,7 @@ impl Session {
             );
         }
         let mut ids = BTreeSet::new();
+        let mut drum_frames = 0;
         for track in &self.tracks {
             ensure!(ids.insert(track.id), "Duplicate track or clip ID");
             valid_name(&track.name)?;
@@ -212,6 +220,25 @@ impl Session {
                 track.kind.has_notes() || track.notes.is_empty(),
                 "Notes require a synth or drum track"
             );
+            if let Some(channels) = &track.drum_channels {
+                ensure!(
+                    track.kind == TrackKind::Drums,
+                    "Drum channels need a drum track"
+                );
+                let mut keys = BTreeSet::new();
+                for channel in channels {
+                    drum_frames += channel.validate(&self.assets, self.sample_rate)?;
+                    ensure!(keys.insert(channel.key), "Duplicate drum channel key");
+                }
+                ensure!(
+                    track.notes.iter().all(|note| keys.contains(&note.key)),
+                    "Drum note references a removed channel"
+                );
+                ensure!(
+                    drum_frames <= MAX_DRUM_SAMPLE_FRAMES,
+                    "The project drum sample cache limit is 64 MiB"
+                );
+            }
             if let Some(id) = track.frozen {
                 ensure!(
                     track.kind != TrackKind::Bus
@@ -295,7 +322,7 @@ impl Session {
     }
 
     pub fn upgrade(&mut self) -> Result<()> {
-        if matches!(self.schema_version, 1..=4) {
+        if matches!(self.schema_version, 1..=5) {
             self.schema_version = SCHEMA_VERSION;
         }
         self.validate()
@@ -313,17 +340,26 @@ impl Session {
         if let Some(id) = track.frozen {
             return self.assets[&id].frames;
         }
+        let mut drum_lengths = [0; 128];
+        if let Some(channels) = &track.drum_channels {
+            for channel in channels.iter().filter(|channel| !channel.muted) {
+                let frames = match channel.source {
+                    DrumSource::Stock(key) => stock_drum_frames(key, self.sample_rate),
+                    DrumSource::Sample(id) => self.assets[&id].frames,
+                };
+                drum_lengths[usize::from(channel.key)] = channel.duration(frames);
+            }
+        }
         track
             .clips
             .iter()
             .filter(|clip| clip.audible())
             .map(|clip| clip.start + clip.frames(&self.assets[&clip.asset]))
-            .chain(
-                track
-                    .notes
-                    .iter()
-                    .map(|note| note.start + note.frames + release_frames(self.sample_rate)),
-            )
+            .chain(track.notes.iter().map(|note| {
+                let scheduled = note.frames + release_frames(self.sample_rate);
+                (note.start + scheduled.max(drum_lengths[usize::from(note.key)]))
+                    .min(MAX_TIMELINE_FRAMES)
+            }))
             .max()
             .unwrap_or_default()
     }
@@ -662,6 +698,25 @@ impl Session {
 }
 
 impl Track {
+    pub fn drum_channels(&self) -> std::borrow::Cow<'_, [DrumChannel]> {
+        self.drum_channels.as_deref().map_or_else(
+            || std::borrow::Cow::Owned(DrumChannel::defaults(&self.notes)),
+            std::borrow::Cow::Borrowed,
+        )
+    }
+
+    pub fn edit_drum_channels(&mut self) -> &mut Vec<DrumChannel> {
+        self.drum_channels
+            .get_or_insert_with(|| DrumChannel::defaults(&self.notes))
+    }
+
+    pub fn free_drum_key(&self) -> Option<u8> {
+        let channels = self.drum_channels();
+        (36..128)
+            .chain(0..36)
+            .find(|key| channels.iter().all(|channel| channel.key != *key))
+    }
+
     pub fn accepts_audio(&self) -> bool {
         self.kind == TrackKind::Audio && self.frozen.is_none()
     }
@@ -681,6 +736,7 @@ impl Track {
             inserts: Vec::new(),
             rack_name: None,
             notes: Vec::new(),
+            drum_channels: None,
             frozen: None,
         }
     }

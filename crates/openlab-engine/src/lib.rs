@@ -3,6 +3,8 @@
 mod analysis;
 pub use analysis::{MixMetrics, analyze_reference, analyze_timeline};
 mod capture;
+mod drums;
+pub use drums::stock_drum_waveform;
 mod instrument;
 mod key;
 pub use key::{VocalKey, VocalKeyEstimate};
