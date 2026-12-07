@@ -2,6 +2,8 @@
 
 Select an audio track, open **FX rack**, then choose **Factory chains → Laroi Preset**. The rack follows the order in the supplied Top 3 screenshot. Its name is saved with the project. **Save rack preset** exports the chain for use in other projects. Use **Rename rack** to label a modified chain.
 
+The FX build is required for the portable preset. If OpenLab reports `unknown variant 'vocal'`, save and close that session and relaunch the updated FX build. The same preset file can then load through **Load rack preset**, and the factory copy is available inside the rack.
+
 ![All seven native effects in the Laroi rack](images/laroi-fx-rack.png)
 
 | BandLab reference | OpenLab processor | Starting settings |

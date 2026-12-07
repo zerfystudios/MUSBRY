@@ -1,6 +1,7 @@
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
     [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/fx-' + [Guid]::NewGuid())),
+    [string]$ImportPreset,
     [switch]$Screenshot
 )
 $ErrorActionPreference = 'Stop'
@@ -11,6 +12,17 @@ $env:OPENLAB_PREFERENCES_DIR = Join-Path $dir 'Preferences'
 $project = Join-Path $dir 'Vocal Rack.openlab'
 $manifest = Join-Path $project 'Project.openlab'
 $source = Join-Path $dir 'Vocal fixture.wav'
+if ($ImportPreset) { $ImportPreset = (Resolve-Path -LiteralPath $ImportPreset).Path }
+function Assert-LaroiRack {
+    $track = (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).tracks[0]
+    $expected = 'knee_comp,gate,de_esser,tone_eq,filter_delay,graphic_eq,room'
+    if ($track.rack_name -ne 'Laroi Preset' -or ($track.inserts.settings.kind -join ',') -ne $expected -or !$track.inserts[0].enabled) {
+        throw 'Unexpected rack name, processor order, or bypass state'
+    }
+    if ($track.inserts[1].settings.threshold -ne -30.2 -or $track.inserts[2].settings.hz -ne 13982) {
+        throw 'Visible reference values did not make it into the project'
+    }
+}
 if ($Screenshot) {
     Add-Type -AssemblyName System.Drawing
     Add-Type @'
@@ -79,14 +91,7 @@ try {
     $null = Wait-Node -Window OpenLab -Name 'Edit undone'
     Press 'Save'
     $null = Wait-Node -Window OpenLab -Name 'Project saved'
-    $track=(Get-Content $manifest -Raw | ConvertFrom-Json).tracks[0]
-    $expected='knee_comp,gate,de_esser,tone_eq,filter_delay,graphic_eq,room'
-    if ($track.rack_name -ne 'Laroi Preset' -or ($track.inserts.settings.kind -join ',') -ne $expected -or !$track.inserts[0].enabled) {
-        throw 'Unexpected rack name, processor order, or bypass state'
-    }
-    if ($track.inserts[1].settings.threshold -ne -30.2 -or $track.inserts[2].settings.hz -ne 13982) {
-        throw 'Visible reference values did not make it into the project'
-    }
+    Assert-LaroiRack
     Save-RackPreview
     Press 'Save rack preset'
     $preset=Join-Path $dir 'Laroi Preset.olpreset'
@@ -94,8 +99,11 @@ try {
     Press 'Factory chains'
     Press ('Vocal ' + [char]0x2022 + ' Clear Lead')
     Press 'Load rack preset'
-    Choose-File 'Load rack preset' $preset
+    Choose-File 'Load rack preset' $(if ($ImportPreset) { $ImportPreset } else { $preset })
     $null = Wait-Node -Window OpenLab -Name 'Digital Compressor'
+    Press 'Save'
+    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    Assert-LaroiRack
     Press 'Export WAV'
     $wet=Join-Path $dir 'Laroi Preset Render.wav'
     Choose-File 'Export stereo WAV' $wet
