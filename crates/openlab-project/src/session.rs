@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use openlab_core::{Asset, Frame, GainPoint, Note, Session, Track, TrackKind, Uuid};
 use openlab_dsp::Insert;
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -30,6 +30,7 @@ pub struct OpenedProject {
     pub recovered: bool,
 }
 
+#[derive(Clone)]
 pub struct Timeline {
     pub sample_rate: u32,
     pub start: Frame,
@@ -37,6 +38,7 @@ pub struct Timeline {
     pub tracks: Vec<RenderTrack>,
 }
 
+#[derive(Clone)]
 pub struct RenderTrack {
     pub kind: TrackKind,
     pub clips: Vec<RenderClip>,
@@ -49,6 +51,7 @@ pub struct RenderTrack {
     pub end: Frame,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct RenderClip {
     pub path: PathBuf,
     pub start: Frame,
@@ -58,6 +61,11 @@ pub struct RenderClip {
     pub fade_in: Frame,
     pub fade_out: Frame,
     pub channels: u16,
+}
+
+pub struct LiveTimeline {
+    pub timeline: Timeline,
+    pub audible: Vec<bool>,
 }
 
 pub struct AssetTarget {
@@ -339,6 +347,20 @@ impl Project {
     pub fn timeline(&self, start: Frame) -> Result<Timeline> {
         let end = self.session.end();
         ensure!(start < end, "There is no audio after the playhead");
+        Ok(self.render_timeline(start, end, None)?.timeline)
+    }
+
+    /// Keep muted tracks in the mixer so their processors can stay warm during a live mute.
+    pub fn live_timeline(&self, mute_overrides: &HashSet<Uuid>) -> Result<LiveTimeline> {
+        self.render_timeline(0, self.session.end().max(1), Some(mute_overrides))
+    }
+
+    fn render_timeline(
+        &self,
+        start: Frame,
+        end: Frame,
+        mute_overrides: Option<&HashSet<Uuid>>,
+    ) -> Result<LiveTimeline> {
         let (order, outputs) = self.session.render_order()?;
         let all = &self.session.tracks;
         let mut active = vec![false; all.len()];
@@ -350,8 +372,9 @@ impl Project {
             let track = &all[index];
             branch_solo[index] =
                 track.solo || outputs[index].is_some_and(|parent| branch_solo[parent]);
+            let muted = track.muted ^ mute_overrides.is_some_and(|set| set.contains(&track.id));
             branch_muted[index] =
-                track.muted || outputs[index].is_some_and(|parent| branch_muted[parent]);
+                muted || outputs[index].is_some_and(|parent| branch_muted[parent]);
             active[index] = !any_solo || branch_solo[index];
         }
         for &index in &order {
@@ -364,19 +387,25 @@ impl Project {
         }
         let mut slots = vec![None; all.len()];
         let mut tracks = Vec::new();
+        let mut audible = Vec::new();
         for &index in order.iter().rev() {
-            if !active[index] || branch_muted[index] {
+            let enabled = active[index] && !branch_muted[index];
+            if !enabled && mute_overrides.is_none() {
                 continue;
             }
             let track = &all[index];
             slots[index] = Some(tracks.len());
             tracks.push(self.render_track(track, outputs[index].and_then(|parent| slots[parent]))?);
+            audible.push(enabled);
         }
-        Ok(Timeline {
-            sample_rate: self.session.sample_rate,
-            start,
-            end,
-            tracks,
+        Ok(LiveTimeline {
+            timeline: Timeline {
+                sample_rate: self.session.sample_rate,
+                start,
+                end,
+                tracks,
+            },
+            audible,
         })
     }
 

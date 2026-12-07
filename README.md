@@ -20,8 +20,8 @@ cargo build --release --workspace --locked
 Choose **Create Night Drive session** on the home screen to save a playable, four-track song. Its original drum, bass, keys and lead parts are editable in the sequencer and piano roll. You can also reopen a recent project or start with an empty arrangement.
 
 - **Arrangement** shows source waveforms for imported and recorded audio. Select a clip and choose **MIDI → Extract melody from clip** to turn a dry, single-note vocal or instrumental line into a separate editable synth track.
-- **Mix console** puts track gain, pan, mute, solo, routing readouts and stock inserts together. The status bar shows measured device peaks during recording or playback. Stop transport to edit the current graph. The effects rack can save and recall an ordered stock chain as a local `.olpreset`.
-- **Songbook** stores lyrics, notes and chords in timestamped sections. Clicking a section moves the stopped playhead. Edit history, autosave and text export include your writing.
+- **Mix console** puts track gain, pan, mute, solo, routing and stock inserts together. Move clips, edit MIDI and change stock FX or mixer settings while the arrangement plays. The status bar shows input and backing output peaks while recording. The effects rack can save and recall an ordered stock chain as a local `.olpreset`.
+- **Songbook** stores lyrics, notes and chords in timestamped sections. Clicking a section moves the playhead during editing or playback. Edit history, autosave and text export include your writing.
 - **Mastering** measures the complete project and a local reference WAV. Audition both at matched loudness, or export a stereo WAV with a single gain adjustment based on the measured loudness and peak ceiling. The reference stays separate from your mix.
 - The **Theme** menu has six built-in palettes. Your choice and up to five recent project paths are kept locally. **Clear list** removes the home screen history.
 
@@ -38,11 +38,11 @@ See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 ## First project
 
 1. Click **New project** and choose a name and location. OpenLab creates a folder with a `.openlab` extension. To reopen it, choose `Project.openlab` inside that folder.
-2. Click **Record**, then **Stop** to keep the take. Import a WAV or drop a WAV or Standard MIDI File into the arrangement. Click the ruler to set the playhead. The **Bars** button switches to elapsed time, and the grid BPM also controls the MIDI editor grid.
+2. Click **Record**, then **Stop** to keep the take. Existing tracks play under the recording. Use **M** on a track or **Mute** in the mix console to change what you hear for that take. Import a WAV or drop a WAV or Standard MIDI File into the arrangement. Click or drag the ruler to move the playhead before or during playback. The **Bars** button switches to elapsed time, and the grid BPM also controls the MIDI editor grid.
 3. Drag clips to position them. Each track header has FX, mute, solo, gain and pan controls. Select a clip and open **Clip controls** for trim, split and other edits. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
 4. Click **Save** or press **Ctrl+S**. **Export WAV** creates a new stereo float32 WAV from frame zero through the end of the arrangement.
 
-This build uses the Windows default audio devices. The project starts at the default output rate, with a 48 kHz fallback for offline work. WAVs and active devices must use the project rate. OpenLab flags a rate mismatch before adding a clip. After an interrupted session, the app can open a newer autosave for review and offer a **Recover take** button for readable recordings outside the manifest.
+This build uses the Windows default audio devices. The project starts at the default output rate, with a 48 kHz fallback for offline work. WAVs and active devices must use the project rate. OpenLab flags a rate mismatch before adding a clip. Playback and recording use the default Windows device clocks. Captured takes stay anchored to where recording started. Import, freeze and offline rendering require stopped transport. After an interrupted session, the app can open a newer autosave for review and offer a **Recover take** button for readable recordings outside the manifest.
 
 ## Edit, mix, and play instruments
 

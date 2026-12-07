@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use eframe::egui::{self, Color32, FontId, Rect, RichText, Stroke};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES, TrackKind, Uuid};
 use openlab_project::Project;
+use std::collections::HashSet;
 
 const HEAD: f32 = 220.0;
 const RULER: f32 = 34.0;
@@ -11,10 +12,11 @@ const ROW: f32 = 75.0;
 
 pub struct View<'a> {
     pub cursor: &'a mut Frame,
-    pub live_cursor: Frame,
     pub zoom: f32,
     pub grid_bpm: Option<u32>,
     pub busy: bool,
+    pub importing_blocked: bool,
+    pub record_mutes: Option<&'a mut HashSet<Uuid>>,
     pub selected_track: &'a mut Option<Uuid>,
     pub selected_clip: &'a mut Option<Uuid>,
     pub drag: &'a mut Option<ClipDrag>,
@@ -63,10 +65,18 @@ pub fn arrangement(
                 (edit, import) = draw_grid(ui, project, &mut state, editors);
             });
     });
-    if let Some(edit) = edit {
-        apply(project, edit, state.selected_clip)?;
+    match (edit, state.record_mutes) {
+        (Some(Edit::Mute(id)), Some(mutes)) => toggle_record_mute(mutes, id),
+        (Some(edit), _) => apply(project, edit, state.selected_clip)?,
+        _ => {}
     }
     Ok(import)
+}
+
+pub fn toggle_record_mute(mutes: &mut HashSet<Uuid>, id: Uuid) {
+    if !mutes.remove(&id) {
+        mutes.insert(id);
+    }
 }
 
 pub struct Selection<'a> {
@@ -353,7 +363,7 @@ fn draw_grid(
     let session = project.session();
     let rate = f64::from(session.sample_rate);
     let points_per_frame = f64::from(state.zoom) / rate;
-    let content_frames = session.end().max(state.live_cursor).max(*state.cursor);
+    let content_frames = session.end().max(*state.cursor);
     let width = ui
         .available_width()
         .max(HEAD + 18.0 * state.zoom)
@@ -383,13 +393,16 @@ fn draw_grid(
         if state.busy {
             egui::Sense::hover()
         } else {
-            egui::Sense::click()
+            egui::Sense::click_and_drag()
         },
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, !state.busy, "Seek on timeline")
     });
-    if response.clicked()
+    if (response.clicked()
+        || response.drag_started()
+        || response.dragged()
+        || response.drag_stopped())
         && let Some(pos) = response.interact_pointer_pos()
     {
         *state.cursor = frame_of(pos.x);
@@ -541,9 +554,20 @@ fn draw_grid(
             *state.selected_track = Some(track.id);
             *state.selected_clip = None;
         }
-        for (i, (label, hint, engaged, request)) in [
-            ("M", "Mute", track.muted, Edit::Mute(track.id)),
-            ("S", "Solo", track.solo, Edit::Solo(track.id)),
+        let record_muted = state
+            .record_mutes
+            .as_ref()
+            .is_some_and(|mutes| mutes.contains(&track.id));
+        let muted = track.muted ^ record_muted;
+        for (i, (label, hint, engaged, enabled, request)) in [
+            (
+                "M",
+                "Mute",
+                muted,
+                !state.busy || state.record_mutes.is_some(),
+                Edit::Mute(track.id),
+            ),
+            ("S", "Solo", track.solo, !state.busy, Edit::Solo(track.id)),
         ]
         .into_iter()
         .enumerate()
@@ -553,15 +577,20 @@ fn draw_grid(
                 egui::vec2(24., 23.),
             );
             let response = ui
-                .add_enabled_ui(!state.busy, |ui| {
+                .add_enabled_ui(enabled, |ui| {
                     ui.put(control, egui::Button::new(label).selected(engaged))
                 })
                 .inner;
             let name = format!("{hint} {}", track.name);
             response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::Button, !state.busy, engaged, &name)
+                egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, engaged, &name)
             });
-            if response.on_hover_text(name).clicked() {
+            let tooltip = if label == "M" && state.record_mutes.is_some() {
+                format!("{name} for this recording")
+            } else {
+                name
+            };
+            if response.on_hover_text(tooltip).clicked() {
                 edit = Some(request);
             }
         }
@@ -660,7 +689,7 @@ fn draw_grid(
                 edit = Some(Edit::Move(clip.id, drag.position));
             }
             let selected = Some(clip.id) == *state.selected_clip;
-            let live = !track.muted && clip.audible();
+            let live = !muted && clip.audible();
             let color = if live {
                 ink.gamma_multiply(if selected { 0.48 } else { 0.32 })
             } else {
@@ -780,11 +809,7 @@ fn draw_grid(
             }
         }
     }
-    let cursor = if state.busy {
-        state.live_cursor
-    } else {
-        *state.cursor
-    };
+    let cursor = *state.cursor;
     for section in &session.sections {
         let x = x_of(section.frame);
         if x >= visible.left() && x < visible.right() {
@@ -798,7 +823,14 @@ fn draw_grid(
     painter.vline(
         x_of(cursor),
         area.y_range(),
-        Stroke::new(1.5_f32, if state.busy { RECORDING } else { BLUE }),
+        Stroke::new(
+            1.5_f32,
+            if state.record_mutes.is_some() {
+                RECORDING
+            } else {
+                BLUE
+            },
+        ),
     );
     let x = visible.left() + 10.;
     let top = area.top() + RULER + ROW * rows + 9.;
@@ -825,7 +857,7 @@ fn draw_grid(
             painter.add(line);
         }
         let result = ui
-            .add_enabled_ui(!state.busy, |ui| {
+            .add_enabled_ui(!state.importing_blocked, |ui| {
                 ui.put(
                     target,
                     egui::Button::new(RichText::new("Drop a WAV or MIDI file here").color(MUTED))

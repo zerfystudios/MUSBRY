@@ -1,6 +1,7 @@
 use super::*;
 use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
+use live::RecordClock;
 use openlab_core::MAX_TIMELINE_FRAMES;
 use openlab_project::{MAX_CHANNELS, RecordingWav, validate_format};
 use rtrb::{Producer, RingBuffer};
@@ -12,6 +13,7 @@ pub(super) fn record(
     expected_rate: Option<u32>,
     stop: Arc<AtomicBool>,
     stats: Arc<StreamStats>,
+    clock: Option<Arc<RecordClock>>,
 ) -> Result<Report> {
     let (device, spec) = input_device(options.input)?;
     let mut format = spec.config();
@@ -31,7 +33,7 @@ pub(super) fn record(
     );
     let target = target as u64;
     let (producer, mut consumer) = RingBuffer::new(format.sample_rate as usize);
-    let stream = open_input(&device, &spec, producer, target, &stats, &stop)?;
+    let stream = open_input(&device, &spec, producer, target, &stats, &stop, clock)?;
     let mut writer = RecordingWav::create(&path, format.sample_rate, format.channels)?;
     stream.play().with_context(|| retained_at(&path))?;
 
@@ -97,10 +99,11 @@ fn open_input(
     target: u64,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
+    clock: Option<Arc<RecordClock>>,
 ) -> Result<cpal::Stream> {
     macro_rules! stream {
         ($sample:ty) => {
-            input_stream::<$sample>(device, spec.config(), producer, target, stats, stop)
+            input_stream::<$sample>(device, spec.config(), producer, target, stats, stop, clock)
         };
     }
     use cpal::SampleFormat::*;
@@ -121,11 +124,13 @@ fn input_stream<T: SizedSample>(
     target: u64,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
+    clock: Option<Arc<RecordClock>>,
 ) -> Result<cpal::Stream>
 where
     f32: FromSample<T>,
 {
     let channels = usize::from(config.channels);
+    let rate = u128::from(config.sample_rate);
     let (stats, errors, stop) = (Arc::clone(stats), Arc::clone(stats), Arc::clone(stop));
     let mut frames = 0;
     let mut peak = 0.0_f32;
@@ -136,13 +141,33 @@ where
                 return;
             }
             let timestamp = info.timestamp();
+            let time = timestamp.capture.as_nanos();
+            let block = data.len() / channels;
+            let skip = if frames == 0
+                && let Some(clock) = &clock
+            {
+                clock.input_ready.store(true, Relaxed);
+                match clock.playback_ns.load(Relaxed) {
+                    0 => return,
+                    u64::MAX => 0,
+                    starts => ((u128::from(starts).saturating_sub(time) * rate)
+                        .div_ceil(1_000_000_000))
+                    .min(block as u128) as usize,
+                }
+            } else {
+                0
+            };
             stats.observe_block(
-                data.len() / channels,
-                timestamp.capture.as_nanos(),
+                block - skip,
+                time + skip as u128 * 1_000_000_000 / rate,
                 timestamp.callback.as_nanos(),
             );
             let mut levels = [0.0_f32; 2];
-            for input in data.chunks_exact(channels).take((target - frames) as usize) {
+            for input in data
+                .chunks_exact(channels)
+                .skip(skip)
+                .take((target - frames) as usize)
+            {
                 let frame = [
                     finite_sample(f32::from_sample_(input[0])),
                     input

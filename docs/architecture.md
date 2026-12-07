@@ -33,7 +33,11 @@ The bounded playback worker reads WAVs in 1,024-frame blocks and fills about 250
 
 See [ADR 0003](adr/0003-frame-timeline-and-recovery.md) for the schema, autosave, media ownership and native file workflow. The UI snapshots small manifest edits synchronously. Audio capture, import copying, file streaming and mixdown run on workers. The studio allows one active operation while an audio or file worker owns a project snapshot.
 
-The mixer snapshots a validated acyclic track-to-bus graph before playback or export. It accumulates each lane in stereo, runs stock inserts in order, then applies gain automation and pan before adding to the parent bus or master. Stateful inserts preroll when seeking and extend the render through their declared tails. The native callback still reads only from its bounded queue. MIDI notes are compiled into frame-ranged voices. Schema 2 introduced those fields with defaults for existing projects.
+The mixer builds a validated acyclic track-to-bus graph for playback and export. It accumulates each lane in stereo, runs stock inserts in order, then applies gain automation, pan and audibility before adding to the parent bus or master. Offline exports warm stateful inserts from the first source and extend through their declared tails. MIDI notes are compiled into frame-ranged voices. Schema 2 introduced those fields with defaults for existing projects.
+
+Studio playback updates the mix on the producer thread without reopening the audio device. Gain, pan, automation, mute and solo update existing lanes. Structural edits rebuild the mixer at its next queued frame. Seeks invalidate queued frames from the previous location. Both operations warm the new mixer for up to 200 ms and may briefly interrupt audio in dense sessions. The output callback reads only from the bounded queue.
+
+Recording with arrangement playback opens the input and output together. The capture callback drops samples before the first scheduled WASAPI output frame. Capture remains separate from the backing mix, and track mute overrides affect backing only until the take ends. Device latency calibration, correction for independent clock drift and direct input monitoring remain open.
 
 The project retains bounded undo and redo history in memory, with each action committing a fresh autosave revision. A freeze renders a source track from frame zero with its inserts. The original clips, MIDI notes and effects stay in the project, while the frozen WAV receives live fader, pan, and bus processing.
 

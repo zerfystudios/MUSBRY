@@ -8,7 +8,9 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES, Track, TrackKind, Uuid};
-use openlab_engine::{CaptureOptions, ExportReport, Input, Operation, default_format, export_wav};
+use openlab_engine::{
+    CaptureOptions, ExportReport, Input, LivePlayback, Operation, default_format, export_wav,
+};
 use openlab_engine::{MixMetrics, analyze_reference, analyze_timeline, export_wav_with_gain};
 use openlab_project::Project;
 use rfd::FileDialog;
@@ -17,6 +19,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
     time::Duration,
@@ -42,6 +45,8 @@ pub struct Studio {
     theme: Theme,
     applied_theme: Option<Theme>,
     meter: [f32; 2],
+    backing_meter: [f32; 2],
+    record_mutes: HashSet<Uuid>,
     recent: Vec<PathBuf>,
     dock: Option<Dock>,
     vocal: crate::vocal::Vocal,
@@ -83,8 +88,8 @@ enum Job {
     Melody(JoinHandle<Result<Vec<openlab_core::Note>>>, Arc<AtomicBool>),
     Audition(Operation),
     Analysis(JoinHandle<Result<MixMetrics>>, Measurement, Arc<AtomicBool>),
-    Record(Operation, Take),
-    Play(Operation, Frame),
+    Record(Operation, Take, Option<LivePlayback>),
+    Play(LivePlayback),
     Import(JoinHandle<Result<()>>, Take),
     Export(JoinHandle<Result<ExportReport>>, PathBuf),
     MidiImport(JoinHandle<Result<Vec<Track>>>),
@@ -95,7 +100,8 @@ enum Job {
 impl Job {
     fn finished(&self) -> bool {
         match self {
-            Self::Audition(op) | Self::Record(op, _) | Self::Play(op, _) => op.is_finished(),
+            Self::Audition(op) | Self::Record(op, ..) => op.is_finished(),
+            Self::Play(op) => op.is_finished(),
             Self::Import(job, _) => job.is_finished(),
             Self::Export(job, _) | Self::Freeze(job, _, _) => job.is_finished(),
             Self::Analysis(job, _, _) => job.is_finished(),
@@ -160,6 +166,8 @@ impl Studio {
             theme: Theme::load(),
             applied_theme: None,
             meter: [0.; 2],
+            backing_meter: [0.; 2],
+            record_mutes: HashSet::new(),
             recent: crate::preferences::recent(),
             dock: None,
             vocal: crate::vocal::Vocal::default(),
@@ -217,8 +225,16 @@ impl Studio {
 
     fn execute(&mut self, action: Action, frame: &eframe::Frame) -> Result<()> {
         if matches!(action, Action::Stop) {
-            if let Some(Job::Audition(op) | Job::Record(op, _) | Job::Play(op, _)) = &self.job {
-                op.stop();
+            match &self.job {
+                Some(Job::Audition(op)) => op.stop(),
+                Some(Job::Play(op)) => op.stop(),
+                Some(Job::Record(op, _, backing)) => {
+                    op.stop();
+                    if let Some(backing) = backing {
+                        backing.stop();
+                    }
+                }
+                _ => {}
             }
             return Ok(());
         }
@@ -234,7 +250,16 @@ impl Studio {
             }
             return Ok(());
         }
-        if self.job.is_some() {
+        let permitted = match &self.job {
+            None => true,
+            Some(Job::Play(_)) => matches!(
+                action,
+                Action::Save | Action::Undo | Action::Redo | Action::AddTrack(_)
+            ),
+            Some(Job::Record(..)) => matches!(action, Action::Save),
+            _ => false,
+        };
+        if !permitted {
             return Ok(());
         }
         match action {
@@ -576,9 +601,10 @@ impl Studio {
                 } else {
                     0
                 };
-                let op =
-                    Operation::play_timeline(project.root().to_owned(), project.timeline(start)?)?;
-                self.job = Some(Job::Play(op, start));
+                ensure!(project.session().end() > 0, "Add audio or notes to play");
+                let mix = project.live_timeline(&self.record_mutes)?;
+                let op = LivePlayback::start(project.root().to_owned(), mix, start, false)?;
+                self.job = Some(Job::Play(op));
                 self.set_status("Playing");
             }
             Action::Record => {
@@ -595,14 +621,26 @@ impl Studio {
                 );
                 let duration =
                     Duration::from_nanos((remaining * 1_000_000_000).div_ceil(u64::from(rate)));
-                let op = Operation::record_at_rate(
-                    target.path,
-                    CaptureOptions {
-                        duration,
-                        input: Input::Default,
-                    },
-                    rate,
-                )?;
+                let options = CaptureOptions {
+                    duration,
+                    input: Input::Default,
+                };
+                let backing = if self.cursor < project.session().end() {
+                    let mix = project.live_timeline(&self.record_mutes)?;
+                    Some(LivePlayback::start(
+                        project.root().to_owned(),
+                        mix,
+                        self.cursor,
+                        true,
+                    )?)
+                } else {
+                    None
+                };
+                let op = if let Some(backing) = &backing {
+                    backing.record(target.path, options, rate)?
+                } else {
+                    Operation::record_at_rate(target.path, options, rate)?
+                };
                 let name = format!("Take {}", &target.id.simple().to_string()[..6]);
                 self.job = Some(Job::Record(
                     op,
@@ -618,6 +656,7 @@ impl Studio {
                         }),
                         name,
                     },
+                    backing,
                 ));
                 self.set_status("Recording from the Windows default input");
             }
@@ -922,7 +961,11 @@ impl Studio {
                 op.wait()?;
                 self.set_status("Audition ended");
             }
-            Job::Record(op, take) => {
+            Job::Record(op, take, backing) => {
+                if let Some(backing) = backing {
+                    backing.stop();
+                }
+                self.record_mutes.clear();
                 let report = op.wait()?;
                 self.attach(take)?;
                 self.set_status(format!(
@@ -931,9 +974,9 @@ impl Studio {
                     report.peak
                 ));
             }
-            Job::Play(op, start) => {
-                let report = op.wait()?;
-                self.cursor = start + report.frames;
+            Job::Play(op) => {
+                self.cursor = op.position();
+                op.wait()?;
                 self.set_status("Playback ended");
             }
             Job::Import(worker, take) => {
@@ -996,8 +1039,8 @@ impl Studio {
 
     fn transport_frame(&self) -> Frame {
         match &self.job {
-            Some(Job::Play(op, start)) => *start + op.frames(),
-            Some(Job::Record(op, take)) => take.start + op.frames(),
+            Some(Job::Play(op)) => op.position(),
+            Some(Job::Record(op, take, _)) => take.start + op.frames(),
             _ => self.cursor,
         }
     }
@@ -1021,7 +1064,22 @@ impl eframe::App for Studio {
                 self.fail(error);
             }
         }
+        if let Some(Job::Record(_, _, backing)) = &mut self.job
+            && backing.as_ref().is_some_and(LivePlayback::is_finished)
+            && let Err(error) = backing.take().unwrap().wait()
+        {
+            self.fail(error.context("Backing playback stopped. The input is still recording"));
+        }
         let busy = self.job.is_some();
+        let playing = matches!(self.job, Some(Job::Play(_)));
+        let recording = matches!(self.job, Some(Job::Record(..)));
+        let editing_blocked = busy && !playing;
+        let mix_blocked = editing_blocked && !recording;
+        let previous_revision = self
+            .project
+            .as_ref()
+            .map(|project| project.session().revision);
+        let previous_mutes = recording.then(|| self.record_mutes.clone());
         if busy {
             ctx.request_repaint_after(Duration::from_millis(30));
             if ctx.input(|input| input.viewport().close_requested()) {
@@ -1031,18 +1089,24 @@ impl eframe::App for Studio {
                 );
             }
         }
+        let release = 10.0_f32.powf(-24.0 * ctx.input(|i| i.stable_dt) / 20.0);
+        let meter = |old: [f32; 2], fresh: [f32; 2]| {
+            [
+                fresh[0].max(old[0] * release),
+                fresh[1].max(old[1] * release),
+            ]
+        };
         self.meter = match &self.job {
-            Some(Job::Audition(op) | Job::Play(op, _) | Job::Record(op, _)) => {
-                let fresh = op.take_levels();
-                let release = 10.0_f32.powf(-24.0 * ctx.input(|i| i.stable_dt) / 20.0);
-                [
-                    fresh[0].max(self.meter[0] * release),
-                    fresh[1].max(self.meter[1] * release),
-                ]
-            }
+            Some(Job::Audition(op) | Job::Record(op, ..)) => meter(self.meter, op.take_levels()),
+            Some(Job::Play(op)) => meter(self.meter, op.take_levels()),
+            _ => [0.; 2],
+        };
+        self.backing_meter = match &self.job {
+            Some(Job::Record(_, _, Some(op))) => meter(self.backing_meter, op.take_levels()),
             _ => [0.; 2],
         };
         let cursor = self.transport_frame();
+        let mut seek_to = cursor;
         let mut action = None;
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S))
             && self.project.is_some()
@@ -1125,20 +1189,29 @@ impl eframe::App for Studio {
                             action = Some(Action::New);
                         }
                         if ui
-                            .add_enabled(!busy && self.project.is_some(), egui::Button::new("Save"))
+                            .add_enabled(
+                                (!editing_blocked || recording) && self.project.is_some(),
+                                egui::Button::new("Save"),
+                            )
                             .clicked()
                         {
                             action = Some(Action::Save);
                         }
                         if let Some(project) = &self.project {
                             if ui
-                                .add_enabled(!busy && project.can_redo(), egui::Button::new("Redo"))
+                                .add_enabled(
+                                    !editing_blocked && project.can_redo(),
+                                    egui::Button::new("Redo"),
+                                )
                                 .clicked()
                             {
                                 action = Some(Action::Redo);
                             }
                             if ui
-                                .add_enabled(!busy && project.can_undo(), egui::Button::new("Undo"))
+                                .add_enabled(
+                                    !editing_blocked && project.can_undo(),
+                                    egui::Button::new("Undo"),
+                                )
                                 .clicked()
                             {
                                 action = Some(Action::Undo);
@@ -1176,14 +1249,13 @@ impl eframe::App for Studio {
                     });
                     ui.scope_builder(row(middle), |ui| {
                         use crate::design::TransportIcon::*;
-                        let recording = matches!(self.job, Some(Job::Record(..)));
-                        let playing = matches!(self.job, Some(Job::Audition(..) | Job::Play(..)));
+                        let output_active = playing || matches!(self.job, Some(Job::Audition(..)));
                         egui::Frame::new().fill(colors.surface).corner_radius(10)
                             .inner_margin(egui::Margin::symmetric(5, 4)).show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    if design::transport(ui, Rewind, !busy, false) { self.cursor = 0; }
-                                    if design::transport(ui, Play, !busy && has_audio, playing) { action = Some(Action::Play); }
-                                    if design::transport(ui, Stop, recording || playing, false) { action = Some(Action::Stop); }
+                                    if design::transport(ui, Rewind, !editing_blocked, false) { seek_to = 0; }
+                                    if design::transport(ui, Play, !busy && has_audio, output_active) { action = Some(Action::Play); }
+                                    if design::transport(ui, Stop, recording || output_active, false) { action = Some(Action::Stop); }
                                     if design::transport(ui, Record, !busy, recording) { action = Some(Action::Record); }
                                     ui.label(RichText::new(timeline::time_label(cursor, rate))
                                         .monospace().color(colors.accent).size(17.0));
@@ -1207,7 +1279,7 @@ impl eframe::App for Studio {
                 .frame(egui::Frame::new().fill(colors.surface).inner_margin(egui::Margin::symmetric(10,4)))
                 .show(ctx, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.add_enabled_ui(!busy, |ui| {
+                        ui.add_enabled_ui(!editing_blocked, |ui| {
                             ui.menu_button("Add track", |ui| {
                                 for (label, kind) in [
                                     ("Audio track", TrackKind::Audio),
@@ -1221,6 +1293,8 @@ impl eframe::App for Studio {
                                     }
                                 }
                             });
+                        });
+                        ui.add_enabled_ui(!busy, |ui| {
                             ui.menu_button("MIDI", |ui| {
                                 if ui.add_enabled(self.selected_clip.is_some(),egui::Button::new("Extract melody from clip")).on_hover_text("A single pitched line, up to five minutes. Creates an editable synth track from the dry WAV.").clicked(){action=Some(Action::Melody);ui.close();}
                                 if ui.button("Import MIDI").clicked() {
@@ -1346,7 +1420,16 @@ impl eframe::App for Studio {
                             .size(11.)
                             .color(MUTED),
                         );
-                        crate::console::meter(ui, self.meter, 102.);
+                        crate::console::meter(
+                            ui,
+                            self.meter,
+                            102.,
+                            if recording { "Input" } else { "Stereo" },
+                        );
+                        if matches!(self.job, Some(Job::Record(_, _, Some(_)))) {
+                            ui.label(RichText::new("OUTPUT").monospace().size(11.).color(MUTED));
+                            crate::console::meter(ui, self.backing_meter, 102., "Backing");
+                        }
                         ui.separator();
                     }
                     ui.add(
@@ -1444,7 +1527,9 @@ impl eframe::App for Studio {
                                 if let Some(track) = project.session().tracks.iter().find(|t| {
                                     Some(t.id) == self.selected_track && t.frozen.is_none()
                                 }) {
-                                    if let Err(e) = crate::rack::show(ui, project, track.id, busy) {
+                                    if let Err(e) =
+                                        crate::rack::show(ui, project, track.id, editing_blocked)
+                                    {
                                         dock_error = Some(e);
                                     }
                                 } else {
@@ -1458,8 +1543,8 @@ impl eframe::App for Studio {
                             }
                             Dock::Clip => {
                                 let state = timeline::Selection {
-                                    cursor: self.cursor,
-                                    busy,
+                                    cursor,
+                                    busy: editing_blocked,
                                     track: self.selected_track,
                                     clip: &mut self.selected_clip,
                                 };
@@ -1497,12 +1582,15 @@ impl eframe::App for Studio {
                                 project,
                                 &mut self.selected_track,
                                 &mut self.editors,
-                                busy,
-                                colors,
-                                if matches!(self.job, Some(Job::Record(..))) {
-                                    [0.; 2]
-                                } else {
-                                    self.meter
+                                crate::console::View {
+                                    busy: mix_blocked,
+                                    colors,
+                                    output_levels: if recording {
+                                        self.backing_meter
+                                    } else {
+                                        self.meter
+                                    },
+                                    record_mutes: recording.then_some(&mut self.record_mutes),
                                 },
                             ) {
                                 self.fail(e);
@@ -1511,9 +1599,9 @@ impl eframe::App for Studio {
                         Page::Songbook => match workspaces::songbook(
                             ui,
                             project,
-                            &mut self.cursor,
+                            &mut seek_to,
                             cursor,
-                            busy,
+                            editing_blocked,
                             &mut self.selected_section,
                         ) {
                             Ok(true) => action = Some(Action::Sheet),
@@ -1532,11 +1620,12 @@ impl eframe::App for Studio {
                         }
                         Page::Arrange => {
                             let state = timeline::View {
-                                cursor: &mut self.cursor,
-                                live_cursor: cursor,
+                                cursor: &mut seek_to,
                                 zoom: self.zoom,
                                 grid_bpm: self.bars.then_some(self.editors.bpm),
-                                busy,
+                                busy: editing_blocked,
+                                importing_blocked: busy,
+                                record_mutes: recording.then_some(&mut self.record_mutes),
                                 selected_track: &mut self.selected_track,
                                 selected_clip: &mut self.selected_clip,
                                 drag: &mut self.drag,
@@ -1569,14 +1658,37 @@ impl eframe::App for Studio {
         if let Some(project) = &mut self.project
             && matches!(self.page, Page::Arrange | Page::Console)
             && let Some(track) = self.selected_track
-            && let Err(error) = editors::show(ctx, project, track, cursor, busy, &mut self.editors)
+            && let Err(error) = editors::show(
+                ctx,
+                project,
+                track,
+                cursor,
+                editing_blocked,
+                &mut self.editors,
+            )
         {
             self.fail(error);
+        }
+        if seek_to != cursor {
+            self.cursor = seek_to;
+            if let Some(Job::Play(op)) = &self.job {
+                op.seek(seek_to);
+            }
         }
         if let Some(action) = action
             && let Err(error) = self.execute(action, frame)
         {
             self.fail(error);
+        }
+        if let Some(project) = &self.project
+            && (Some(project.session().revision) != previous_revision
+                || previous_mutes.is_some_and(|mutes| mutes != self.record_mutes))
+            && let Some(Job::Play(op) | Job::Record(_, _, Some(op))) = &self.job
+        {
+            match project.live_timeline(&self.record_mutes) {
+                Ok(mix) => op.update(mix),
+                Err(error) => self.fail(error.context("Could not update the running mix")),
+            }
         }
     }
 }

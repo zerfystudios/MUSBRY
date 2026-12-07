@@ -1,0 +1,179 @@
+param(
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/live-' + [Guid]::NewGuid()))
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'studio-ui.ps1')
+$exe = (Resolve-Path -LiteralPath $Executable).Path
+$dir = (New-Item -ItemType Directory -Path $Artifacts).FullName
+$env:OPENLAB_PREFERENCES_DIR = Join-Path $dir 'Preferences'
+$project = Join-Path $dir 'Live Transport.openlab'
+$manifest = Join-Path $project 'Project.openlab'
+$source = Join-Path $dir 'Backing.wav'
+
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class LiveTransportPointer {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+}
+'@
+
+function Get-StudioForeground {
+    $foreground = [LiveTransportPointer]::GetForegroundWindow()
+    $foregroundProcess = [uint32]0
+    $null = [LiveTransportPointer]::GetWindowThreadProcessId($foreground, [ref]$foregroundProcess)
+    if ($foregroundProcess -ne $script:app.Id) { throw 'The test window must have mouse focus' }
+    return $foreground
+}
+
+function Click-StudioControl([string]$Name) {
+    $control = Wait-Node -Window OpenLab -Name $Name
+    if (!$control.Current.IsEnabled -or $control.Current.IsOffscreen) { throw "$Name is unavailable" }
+    $bounds = $control.Current.BoundingRectangle
+    $null = Get-StudioForeground
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(
+        [int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))
+    Start-Sleep -Milliseconds 80
+    [LiveTransportPointer]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    try { Start-Sleep -Milliseconds 60 }
+    finally { [LiveTransportPointer]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+}
+
+function Move-Playhead([double]$Seconds, [double]$DragFrom = -1) {
+    $ruler = Wait-Node -Window OpenLab -Name 'Seek on timeline'
+    if (!$ruler.Current.IsEnabled) { throw 'The timeline ruler is disabled' }
+    $bounds = $ruler.Current.BoundingRectangle
+    $scale = [LiveTransportPointer]::GetDpiForWindow((Get-StudioForeground)) / 96.0
+    $x = [int]($bounds.Left + 48 * $Seconds * $scale)
+    $y = [int]($bounds.Top + $bounds.Height / 2)
+    if ($x -gt $bounds.Right - 5) { throw 'The test window needs a wider timeline ruler' }
+    $from = if ($DragFrom -ge 0) { [int]($bounds.Left + 48 * $DragFrom * $scale) } else { $x }
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($from, $y)
+    [LiveTransportPointer]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    try {
+        if ($DragFrom -ge 0) {
+            [Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int](($from + $x) / 2), $y)
+            Start-Sleep -Milliseconds 90
+            [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($x, $y)
+            Start-Sleep -Milliseconds 90
+        }
+    } finally {
+        [LiveTransportPointer]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    }
+}
+
+function Read-Level([string]$Meter) {
+    $label = (Wait-Node -Window OpenLab -Name "$Meter peak meter, left " -Prefix).Current.Name
+    if ($label -match 'left (-?[\d.]+) dBFS') { return [double]$Matches[1] }
+    return -120.0
+}
+
+Write-Host 'This check plays a generated backing tone and briefly records from the default input.'
+$script:app = Start-Process -FilePath $exe -PassThru
+try {
+    Press 'New project'
+    Choose-File 'Create an OpenLab project' $project
+    $null = Wait-Node -Window OpenLab -Name 'Project created'
+    $rate = [int](Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).sample_rate
+    $writer = [IO.BinaryWriter]::new([IO.File]::Open($source, [IO.FileMode]::CreateNew))
+    try {
+        $samples = 20 * $rate
+        $writer.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $writer.Write([int](36 + 2 * $samples))
+        $writer.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $writer.Write([int]16)
+        $writer.Write([int16]1); $writer.Write([int16]1); $writer.Write($rate); $writer.Write([int](2 * $rate))
+        $writer.Write([int16]2); $writer.Write([int16]16)
+        $writer.Write([Text.Encoding]::ASCII.GetBytes('data')); $writer.Write([int](2 * $samples))
+        $tone = [IO.MemoryStream]::new()
+        $sampleWriter = [IO.BinaryWriter]::new($tone)
+        try {
+            for ($i = 0; $i -lt $rate; $i++) {
+                $sampleWriter.Write([int16](4500 * [Math]::Sin(2 * [Math]::PI * 440 * $i / $rate)))
+            }
+            $second = $tone.ToArray()
+            for ($i = 0; $i -lt 20; $i++) { $writer.Write($second) }
+        } finally { $sampleWriter.Dispose() }
+    } finally { $writer.Dispose() }
+    Press 'Import WAV'
+    Choose-File 'Import WAV' $source
+    $null = Wait-Node -Window OpenLab -Name 'WAV imported'
+    Press 'Save'
+    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    $initial = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    $mute = "Mute $($initial.tracks[0].name)"
+
+    Press 'Play'
+    $null = Wait-Node -Window OpenLab -Name 'Playing'
+    Move-Playhead 6
+    Start-Sleep -Milliseconds 350
+    $null = Wait-Node -Window OpenLab -Name '00:06.' -Prefix
+    Move-Playhead 1 -DragFrom 6
+    Start-Sleep -Milliseconds 260
+    $null = Wait-Node -Window OpenLab -Name '00:01.' -Prefix
+    $playing = Read-Level 'Stereo'
+    if ($playing -lt -24) { throw 'The backing tone did not play after the live seek' }
+
+    Press 'Clip controls'
+    Press '+3 dB'
+    Start-Sleep -Milliseconds 350
+    if ((Read-Level 'Stereo') -lt ($playing + 2.0)) { throw 'The live clip track gain edit did not affect output' }
+    Press 'Add track'
+    Press 'Audio track'
+    $null = Wait-Node -Window OpenLab -Name 'Track added'
+    if ((Read-Level 'Stereo') -lt -24) { throw 'The structural edit interrupted normal playback' }
+    Press 'FX rack'
+    Press 'Factory chains'
+    Press 'midwxst'
+    $null = Wait-Node -Window OpenLab -Name 'Digital Compressor'
+    Press 'Undo'
+    $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+    if ((Read-Level 'Stereo') -lt -24) { throw 'Playback stopped during FX edits' }
+    Press 'Stop'
+    $null = Wait-Node -Window OpenLab -Name 'Playback ended'
+    Press 'Rewind'
+    Move-Playhead 2
+    $null = Wait-Node -Window OpenLab -Name '00:02.' -Prefix
+
+    Press 'Record'
+    $null = Wait-Node -Window OpenLab -Name 'Recording from the Windows default input'
+    Start-Sleep -Milliseconds 420
+    $backing = Read-Level 'Backing'
+    if ($backing -lt -24) { throw 'The backing tone did not play during capture' }
+    Click-StudioControl $mute
+    Start-Sleep -Milliseconds 760
+    $muted = Read-Level 'Backing'
+    if ($muted -gt ($backing - 10)) { throw 'Track mute did not quiet the backing during recording' }
+    Press 'Mix console'
+    $null = Wait-Node -Window OpenLab -Name 'Mute applies to backing playback until recording stops.'
+    Click-StudioControl $mute
+    Start-Sleep -Milliseconds 360
+    $restored = Read-Level 'Backing'
+    if ($restored -lt ($backing - 1)) {
+        throw "The backing did not return when unmuted in the console. Levels $backing / $muted / $restored."
+    }
+    Press 'Arrangement'
+    $null = Wait-Node -Window OpenLab -Name 'Seek on timeline'
+    Click-StudioControl $mute
+    Start-Sleep -Milliseconds 180
+    Press 'Stop'
+    $null = Wait-Node -Window OpenLab -Name 'Recording saved' -Prefix
+    Press 'Save'
+    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    $doc = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    if ($doc.tracks.Count -ne 2 -or $doc.tracks[0].gain_db -ne 3 -or $doc.tracks[0].muted -or $doc.tracks[1].clips.Count -ne 1) {
+        throw 'Live edits, temporary mute or recorded take were not persisted as expected'
+    }
+    $take = $doc.tracks[1].clips[0]
+    $asset = $doc.assets.PSObject.Properties[$take.asset].Value
+    if ([Math]::Abs($take.start / $rate - 2) -gt 0.05 -or $asset.frames -lt $rate) {
+        throw 'The take is missing or misplaced'
+    }
+    "Backing before mute: $backing dBFS. During mute: $muted dBFS. Captured $($asset.frames) frames."
+} catch {
+    Write-Host $_.ScriptStackTrace
+    throw
+} finally { Stop-App }
+"Live transport smoke passed. Artifacts are in $dir"

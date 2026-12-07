@@ -7,6 +7,7 @@ use anyhow::Result;
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use openlab_core::Uuid;
 use openlab_project::Project;
+use std::collections::HashSet;
 
 fn segment_color(db: f32, threshold: f32) -> Color32 {
     if db < threshold {
@@ -19,7 +20,7 @@ fn segment_color(db: f32, threshold: f32) -> Color32 {
         Color32::from_rgb(96, 209, 172)
     }
 }
-pub fn meter(ui: &mut egui::Ui, levels: [f32; 2], width: f32) {
+pub fn meter(ui: &mut egui::Ui, levels: [f32; 2], width: f32, name: &str) {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 16.), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     let cells = 24;
@@ -47,7 +48,7 @@ pub fn meter(ui: &mut egui::Ui, levels: [f32; 2], width: f32) {
         }
     };
     let label = format!(
-        "Stereo peak meter, left {}, right {}",
+        "{name} peak meter, left {}, right {}",
         describe(levels[0]),
         describe(levels[1])
     );
@@ -55,23 +56,36 @@ pub fn meter(ui: &mut egui::Ui, levels: [f32; 2], width: f32) {
     response.on_hover_text(label);
 }
 
+pub struct View<'a> {
+    pub busy: bool,
+    pub colors: Colors,
+    pub output_levels: [f32; 2],
+    pub record_mutes: Option<&'a mut HashSet<Uuid>>,
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     project: &mut Project,
     selected: &mut Option<Uuid>,
     editors: &mut Editors,
-    busy: bool,
-    colors: Colors,
-    output_levels: [f32; 2],
+    view: View<'_>,
 ) -> Result<()> {
+    let View {
+        busy,
+        colors,
+        output_levels,
+        record_mutes,
+    } = view;
+    let recording = record_mutes.is_some();
     let mut change = None;
+    let mut record_mute = None;
     design::title(ui, "Mix console");
     if project.session().tracks.is_empty() {
         ui.label("Add an audio track, bus or instrument to start mixing.");
         return Ok(());
     }
-    if busy {
-        ui.label("Stop transport to adjust the mix.");
+    if recording {
+        ui.label("Mute applies to backing playback until recording stops.");
     }
     ui.add_space(10.);
     egui::ScrollArea::both().show(ui, |ui| {
@@ -110,13 +124,35 @@ pub fn show(
                                 }
                                 let mut gain = track.gain_db;
                                 let mut pan = track.pan;
-                                let mut mute = track.muted;
+                                let mut mute = track.muted
+                                    ^ record_mutes
+                                        .as_ref()
+                                        .is_some_and(|mutes| mutes.contains(&track.id));
                                 let mut solo = track.solo;
                                 ui.add_enabled_ui(!busy, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.toggle_value(&mut mute, "Mute");
-                                        ui.toggle_value(&mut solo, "Solo");
+                                        let toggle =
+                                            ui.add(egui::Button::new("Mute").selected(mute));
+                                        toggle.widget_info(|| {
+                                            egui::WidgetInfo::selected(
+                                                egui::WidgetType::Button,
+                                                !busy,
+                                                mute,
+                                                format!("Mute {}", track.name),
+                                            )
+                                        });
+                                        if toggle.clicked() {
+                                            mute = !mute;
+                                            if recording {
+                                                record_mute = Some(track.id);
+                                            }
+                                        }
+                                        ui.add_enabled_ui(!recording, |ui| {
+                                            ui.toggle_value(&mut solo, "Solo");
+                                        });
                                     });
+                                });
+                                ui.add_enabled_ui(!busy && !recording, |ui| {
                                     ui.add_space(8.);
                                     ui.vertical_centered(|ui| {
                                         ui.spacing_mut().slider_width = 125.;
@@ -145,8 +181,9 @@ pub fn show(
                                     )
                                     .labelled_by(pan_label.id);
                                 });
-                                if (gain, pan, mute, solo)
-                                    != (track.gain_db, track.pan, track.muted, track.solo)
+                                if !recording
+                                    && (gain, pan, mute, solo)
+                                        != (track.gain_db, track.pan, track.muted, track.solo)
                                 {
                                     change = Some((track.id, gain, pan, mute, solo));
                                 }
@@ -233,6 +270,9 @@ pub fn show(
                 });
         });
     });
+    if let (Some(id), Some(mutes)) = (record_mute, record_mutes) {
+        crate::timeline::toggle_record_mute(mutes, id);
+    }
     if let Some((id, gain, pan, mute, solo)) = change {
         project.edit(|s| {
             let t = s.tracks.iter_mut().find(|t| t.id == id).unwrap();

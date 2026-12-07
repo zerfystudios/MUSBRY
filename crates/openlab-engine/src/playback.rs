@@ -148,14 +148,14 @@ struct OutputFeed {
     drain_ns: Arc<AtomicU64>,
 }
 
-fn open_output(
+pub(super) fn open_output(
     device: &cpal::Device,
     spec: &cpal::SupportedStreamConfig,
-    feed: OutputFeed,
+    feed: impl OutputSource,
 ) -> Result<cpal::Stream> {
     macro_rules! stream {
         ($sample:ty) => {
-            output_stream::<$sample>(device, spec.config(), feed)
+            output_stream::<$sample, _>(device, spec.config(), feed)
         };
     }
     use cpal::SampleFormat::*;
@@ -169,67 +169,102 @@ fn open_output(
     }
 }
 
-fn output_stream<T: SizedSample + FromSample<f32>>(
+pub(super) fn write_frame<T: SizedSample + FromSample<f32>>(
+    output: &mut [T],
+    [left, right]: [f32; 2],
+    levels: &mut [f32; 2],
+) {
+    if output.len() == 1 {
+        let mono = (left * 0.5 + right * 0.5).clamp(-1.0, 1.0);
+        output[0] = T::from_sample_(mono);
+        levels[0] = levels[0].max(mono.abs());
+    } else {
+        for ((sample, level), value) in output.iter_mut().zip(levels).zip([left, right]) {
+            let value = value.clamp(-1.0, 1.0);
+            *sample = T::from_sample_(value);
+            *level = level.max(value.abs());
+        }
+    }
+}
+
+pub(super) trait OutputSource: Send + 'static {
+    fn stats(&self) -> &Arc<StreamStats>;
+
+    fn render<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        data: &mut [T],
+        channels: usize,
+        rate: u64,
+        info: &cpal::OutputCallbackInfo,
+    );
+}
+
+fn output_stream<T: SizedSample + FromSample<f32>, S: OutputSource>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    mut feed: OutputFeed,
+    mut feed: S,
 ) -> Result<cpal::Stream> {
     let channels = usize::from(config.channels);
     let rate = u64::from(config.sample_rate);
-    let errors = Arc::clone(&feed.stats);
-    let mut played = 0;
-    let mut peak = 0.0_f32;
+    let errors = Arc::clone(feed.stats());
     Ok(device.build_output_stream(
         config,
-        move |data: &mut [T], info| {
-            let block_frames = data.len() / channels;
-            let timestamp = info.timestamp();
-            feed.stats.observe_block(
-                block_frames,
-                timestamp.playback.as_nanos(),
-                timestamp.callback.as_nanos(),
-            );
-            data.fill(T::from_sample_(0.0));
-            if feed.drain_ns.load(Relaxed) != 0 || feed.underrun.load(Relaxed) {
-                return;
-            }
-            let mut levels = [0.0_f32; 2];
-            for output in data
-                .chunks_exact_mut(channels)
-                .take((feed.length - played) as usize)
-            {
-                let Ok([left, right]) = feed.consumer.pop() else {
-                    feed.underrun.store(true, Relaxed);
-                    break;
-                };
-                if channels == 1 {
-                    let mono = (left * 0.5 + right * 0.5).clamp(-1.0, 1.0);
-                    output[0] = T::from_sample_(mono);
-                    levels[0] = levels[0].max(mono.abs());
-                } else {
-                    let left = left.clamp(-1.0, 1.0);
-                    let right = right.clamp(-1.0, 1.0);
-                    output[0] = T::from_sample_(left);
-                    output[1] = T::from_sample_(right);
-                    levels[0] = levels[0].max(left.abs());
-                    levels[1] = levels[1].max(right.abs());
-                }
-                played += 1;
-            }
-            peak = peak.max(levels[0]).max(levels[1]);
-            feed.stats.publish_levels(levels);
-            feed.stats.frames.store(played, Relaxed);
-            feed.stats
-                .peak_bits
-                .store(u64::from(peak.to_bits()), Relaxed);
-            if played == feed.length && block_frames > 0 {
-                let lead = timestamp.playback.duration_since(timestamp.callback);
-                let block_ns = block_frames as u64 * 1_000_000_000 / rate;
-                let lead_ns = lead.as_nanos().min(STALL.as_nanos()) as u64;
-                feed.drain_ns.store(lead_ns + block_ns, Relaxed);
-            }
-        },
+        move |data: &mut [T], info| feed.render(data, channels, rate, info),
         move |_| errors.failed.store(true, Relaxed),
         Some(STALL),
     )?)
+}
+
+impl OutputSource for OutputFeed {
+    fn stats(&self) -> &Arc<StreamStats> {
+        &self.stats
+    }
+
+    fn render<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        data: &mut [T],
+        channels: usize,
+        rate: u64,
+        info: &cpal::OutputCallbackInfo,
+    ) {
+        let feed = self;
+        let mut played = feed.stats.frames.load(Relaxed);
+        let mut peak = f32::from_bits(feed.stats.peak_bits.load(Relaxed) as u32);
+
+        let block_frames = data.len() / channels;
+        let timestamp = info.timestamp();
+        feed.stats.observe_block(
+            block_frames,
+            timestamp.playback.as_nanos(),
+            timestamp.callback.as_nanos(),
+        );
+        data.fill(T::from_sample_(0.0));
+        if feed.drain_ns.load(Relaxed) != 0 || feed.underrun.load(Relaxed) {
+            return;
+        }
+        let mut levels = [0.0_f32; 2];
+        for output in data
+            .chunks_exact_mut(channels)
+            .take((feed.length - played) as usize)
+        {
+            let Ok([left, right]) = feed.consumer.pop() else {
+                feed.underrun.store(true, Relaxed);
+                break;
+            };
+            write_frame(output, [left, right], &mut levels);
+            played += 1;
+        }
+        peak = peak.max(levels[0]).max(levels[1]);
+        feed.stats.publish_levels(levels);
+        feed.stats.frames.store(played, Relaxed);
+        feed.stats
+            .peak_bits
+            .store(u64::from(peak.to_bits()), Relaxed);
+        if played == feed.length && block_frames > 0 {
+            let lead = timestamp.playback.duration_since(timestamp.callback);
+            let block_ns = block_frames as u64 * 1_000_000_000 / rate;
+            let lead_ns = lead.as_nanos().min(STALL.as_nanos()) as u64;
+            feed.drain_ns.store(lead_ns + block_ns, Relaxed);
+        }
+    }
 }

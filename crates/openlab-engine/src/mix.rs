@@ -82,6 +82,8 @@ struct Lane {
     output: Option<usize>,
     gain: f64,
     balance: [f64; 2],
+    mute_gain: f64,
+    audible: bool,
     gain_points: Vec<GainPoint>,
     tail: Frame,
     end: Frame,
@@ -146,6 +148,8 @@ impl Mixer {
                 output: track.output,
                 gain: db_gain(f64::from(track.gain_db)),
                 balance: [1.0 - pan.max(0.0), 1.0 + pan.min(0.0)],
+                mute_gain: 1.0,
+                audible: true,
                 gain_points: track.gain_points,
                 tail,
                 end: if track.kind == TrackKind::Bus {
@@ -185,6 +189,37 @@ impl Mixer {
         })
     }
 
+    pub(crate) fn open_live(live: &openlab_project::LiveTimeline, at: Frame) -> Result<Self> {
+        let mut timeline = live.timeline.clone();
+        timeline.start = at.min(MAX_TIMELINE_FRAMES - 1);
+        timeline.end = timeline.end.max(timeline.start + 1);
+        let mut mixer = Self::open(timeline)?;
+        // Interactive seeks and structural edits have bounded warm-up, even in long sessions.
+        mixer.position = mixer
+            .position
+            .max(mixer.start.saturating_sub(Frame::from(mixer.rate) / 5));
+        mixer.update_mix(live);
+        for lane in &mut mixer.lanes {
+            lane.mute_gain = f64::from(lane.audible);
+        }
+        Ok(mixer)
+    }
+
+    pub(crate) fn update_mix(&mut self, live: &openlab_project::LiveTimeline) {
+        for ((lane, track), &audible) in self
+            .lanes
+            .iter_mut()
+            .zip(&live.timeline.tracks)
+            .zip(&live.audible)
+        {
+            lane.gain = db_gain(f64::from(track.gain_db));
+            let pan = f64::from(track.pan);
+            lane.balance = [1.0 - pan.max(0.0), 1.0 + pan.min(0.0)];
+            lane.gain_points.clone_from(&track.gain_points);
+            lane.audible = audible;
+        }
+    }
+
     pub(crate) fn length(&self) -> Frame {
         self.end - self.start
     }
@@ -209,6 +244,7 @@ impl Mixer {
         for lane in &mut self.lanes {
             lane.bus[..count].fill([0.0; 2]);
         }
+        let mute_step = 200. / f64::from(self.rate);
         for index in (0..self.lanes.len()).rev() {
             let (parents, current) = self.lanes.split_at_mut(index);
             let lane = &mut current[0];
@@ -236,6 +272,9 @@ impl Mixer {
                 } else {
                     automation(&lane.gain_points, self.position + offset as Frame)
                 };
+                let target = f64::from(lane.audible);
+                lane.mute_gain += (target - lane.mute_gain).clamp(-mute_step, mute_step);
+                let gain = gain * lane.mute_gain;
                 out[0] += signal[0] * gain * lane.balance[0];
                 out[1] += signal[1] * gain * lane.balance[1];
             }

@@ -8,6 +8,8 @@ mod key;
 pub use key::{VocalKey, VocalKeyEstimate};
 mod melody;
 pub use melody::extract_melody;
+mod live;
+pub use live::LivePlayback;
 mod mix;
 mod pitch;
 mod playback;
@@ -136,11 +138,13 @@ impl Operation {
     }
 
     pub fn record(path: PathBuf, options: CaptureOptions) -> Result<Self> {
-        Self::start(move |stop, stats| capture::record(path, options, None, stop, stats))
+        Self::start(move |stop, stats| capture::record(path, options, None, stop, stats, None))
     }
 
     pub fn record_at_rate(path: PathBuf, options: CaptureOptions, rate: u32) -> Result<Self> {
-        Self::start(move |stop, stats| capture::record(path, options, Some(rate), stop, stats))
+        Self::start(move |stop, stats| {
+            capture::record(path, options, Some(rate), stop, stats, None)
+        })
     }
 
     pub fn play(path: PathBuf) -> Result<Self> {
