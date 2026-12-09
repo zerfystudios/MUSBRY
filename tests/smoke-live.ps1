@@ -3,6 +3,9 @@ param(
     [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/live-' + [Guid]::NewGuid())),
     [int]$ProjectRate,
     [int]$SourceRate,
+    [string]$InputDevice,
+    [string]$OutputDevice,
+    [int]$MonoChannel = 1,
     [switch]$OpenTune
 )
 $ErrorActionPreference = 'Stop'
@@ -13,6 +16,8 @@ $env:OPENLAB_PREFERENCES_DIR = Join-Path $dir 'Preferences'
 $project = Join-Path $dir 'Live Transport.openlab'
 $manifest = Join-Path $project 'Project.openlab'
 $source = Join-Path $dir 'Backing.wav'
+$recordingStatus = if ($InputDevice) { 'Recording from the selected audio input' } else { 'Recording from the Windows default input' }
+if ([bool]$InputDevice -ne [bool]$OutputDevice) { throw 'Supply both InputDevice and OutputDevice to test explicit routing' }
 
 Add-Type @'
 using System;
@@ -52,13 +57,16 @@ function Move-Playhead([double]$Seconds, [double]$DragFrom = -1) {
     if (!$ruler.Current.IsEnabled) { throw 'The timeline ruler is disabled' }
     $bounds = $ruler.Current.BoundingRectangle
     $scale = [LiveTransportPointer]::GetDpiForWindow((Get-StudioForeground)) / 96.0
-    $x = [int]($bounds.Left + 48 * $Seconds * $scale)
+    # Land inside the requested second even when UIA rounds the left edge to a pixel.
+    $x = [int][Math]::Ceiling($bounds.Left + 48 * $Seconds * $scale) + 1
     $y = [int]($bounds.Top + $bounds.Height / 2)
     if ($x -gt $bounds.Right - 5) { throw 'The test window needs a wider timeline ruler' }
     $from = if ($DragFrom -ge 0) { [int]($bounds.Left + 48 * $DragFrom * $scale) } else { $x }
     [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($from, $y)
+    Start-Sleep -Milliseconds 80
     [LiveTransportPointer]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     try {
+        Start-Sleep -Milliseconds 70
         if ($DragFrom -ge 0) {
             [Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int](($from + $x) / 2), $y)
             Start-Sleep -Milliseconds 90
@@ -67,6 +75,24 @@ function Move-Playhead([double]$Seconds, [double]$DragFrom = -1) {
         }
     } finally {
         [LiveTransportPointer]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    }
+}
+
+function Select-AudioChoice([string]$Control, [string]$Choice) {
+    $combo = Wait-Node -Window OpenLab -Name $Control -ControlType ([System.Windows.Automation.ControlType]::ComboBox)
+    $combo.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $node = Wait-Node -Window OpenLab -Name $Choice
+    $pattern = $null
+    if ($node.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } else {
+        $node.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    }
+    $value = $combo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($value.Current.Value -ne $Choice) {
+        if ($timer.Elapsed.TotalSeconds -gt 3) { throw "$Control retained '$($value.Current.Value)' after choosing '$Choice'" }
+        Start-Sleep -Milliseconds 50
     }
 }
 
@@ -89,9 +115,31 @@ function Enable-TestMonitoring {
     Press 'Hard snap'
 }
 
-Write-Host 'This check plays a generated backing tone and briefly records from the default input.'
+Write-Host 'This check plays a generated backing tone and briefly records from the configured input.'
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
+    if ($InputDevice) {
+        Press 'Audio settings'
+        Press 'Refresh devices'
+        Select-AudioChoice 'Recording input' $InputDevice
+        Select-AudioChoice 'Recording channels' "Mono $([char]0xb7) channel $MonoChannel"
+        Select-AudioChoice 'Playback output' $OutputDevice
+        Press 'Apply devices'
+        $null = Wait-Node -Window OpenLab -Name 'Audio settings saved'
+        $savedPath = Join-Path $env:OPENLAB_PREFERENCES_DIR 'audio-devices.json'
+        $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
+        if (!$saved.input_id -or !$saved.output_id -or $saved.mono_channel -ne $MonoChannel) { throw 'Explicit routing was not saved' }
+        Stop-App
+        $script:app = Start-Process -FilePath $exe -PassThru
+        Press 'Audio settings'
+        foreach ($entry in @(@('Recording input', $InputDevice), @('Playback output', $OutputDevice), @('Recording channels', "Mono $([char]0xb7) channel $MonoChannel"))) {
+            $combo = Wait-Node -Window OpenLab -Name $entry[0] -ControlType ([System.Windows.Automation.ControlType]::ComboBox)
+            $value = $combo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            if ($value.Current.Value -ne $entry[1]) { throw "Restart lost the selection for $($entry[0])" }
+        }
+        Select-AudioChoice 'Recording input' 'Windows default'
+        Press 'Cancel'
+    }
     Press 'New project'
     Choose-File 'Create an OpenLab project' $project
     $null = Wait-Node -Window OpenLab -Name 'Project created'
@@ -162,6 +210,7 @@ try {
     Press 'Stop'
     $null = Wait-Node -Window OpenLab -Name 'Playback ended'
     Press 'Rewind'
+    $null = Wait-Node -Window OpenLab -Name '00:00.000'
     Move-Playhead 2
     $null = Wait-Node -Window OpenLab -Name '00:02.' -Prefix
 
@@ -176,7 +225,7 @@ try {
         }
     }
     Press 'Record'
-    $null = Wait-Node -Window OpenLab -Name 'Recording from the Windows default input'
+    $null = Wait-Node -Window OpenLab -Name $recordingStatus
     if ($OpenTune) {
         $null = Wait-Node -Window OpenLab -Name '36% live correction'
         Set-MonitorCorrection 0
@@ -223,6 +272,8 @@ try {
     $takeFile = Join-Path (Join-Path $project 'Media') "$($take.asset).wav"
     $header = [IO.BinaryReader]::new([IO.File]::OpenRead($takeFile))
     try {
+        $header.BaseStream.Position = 22
+        if ($InputDevice -and $header.ReadInt16() -ne 1) { throw 'Selected mono input did not produce a mono WAV' }
         $header.BaseStream.Position = 24
         if ($header.ReadInt32() -ne $rate) { throw 'The take was not stored at the project sample rate' }
     } finally { $header.Dispose() }
@@ -234,7 +285,7 @@ try {
         Choose-File 'Create an OpenLab project' $emptyPath
         $null = Wait-Node -Window OpenLab -Name 'Project created'
         Press 'Record'
-        $null = Wait-Node -Window OpenLab -Name 'Recording from the Windows default input'
+        $null = Wait-Node -Window OpenLab -Name $recordingStatus
         Enable-TestMonitoring
         $null = Wait-Node -Window OpenLab -Name '100% live correction'
         Start-Sleep -Milliseconds 450

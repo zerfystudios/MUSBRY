@@ -5,6 +5,8 @@ mod music;
 pub use analysis::{MixMetrics, analyze_reference, analyze_timeline};
 pub use music::{AudioIdentity, TempoEstimate, TrackKeyEstimate, analyze_audio_identity};
 mod capture;
+mod devices;
+pub use devices::{AudioEndpoints, AudioRouting, Endpoint};
 mod drums;
 pub use drums::stock_drum_waveform;
 mod instrument;
@@ -169,7 +171,7 @@ impl Operation {
     }
 
     pub fn audition_file(path: PathBuf, gain: f32) -> Result<Self> {
-        Self::start(move |stop, stats| playback::play_file(path, gain, stop, stats))
+        AudioRouting::default().audition_file(path, gain)
     }
 
     pub fn play_timeline(path: PathBuf, timeline: Timeline) -> Result<Self> {
@@ -177,7 +179,7 @@ impl Operation {
     }
 
     pub fn audition_mix(path: PathBuf, timeline: Timeline, gain: f32) -> Result<Self> {
-        Self::start(move |stop, stats| playback::play(path, timeline, gain, stop, stats))
+        AudioRouting::default().audition_mix(path, timeline, gain)
     }
 
     /// Channel peaks observed by the native stream since the previous meter read.
@@ -232,28 +234,7 @@ pub fn device_names() -> Result<(Vec<String>, Vec<String>)> {
 }
 
 pub fn default_format(input: Input) -> Result<(String, u32, u16)> {
-    let (device, spec) = input_device(input)?;
-    Ok((name(&device), spec.sample_rate(), spec.channels()))
-}
-
-fn input_device(input: Input) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
-    let host = cpal::default_host();
-    match input {
-        Input::Default => {
-            let device = host
-                .default_input_device()
-                .context("No default audio input")?;
-            let spec = device.default_input_config()?;
-            Ok((device, spec))
-        }
-        Input::OutputLoopback => {
-            let device = host
-                .default_output_device()
-                .context("No default audio output")?;
-            let spec = device.default_output_config()?;
-            Ok((device, spec))
-        }
-    }
+    AudioRouting::default().format(input)
 }
 
 fn name(device: &cpal::Device) -> String {

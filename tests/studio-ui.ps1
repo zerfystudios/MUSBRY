@@ -1,7 +1,7 @@
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 
 function Wait-Node {
-    param([string]$Window, [string]$Name, [switch]$Prefix, [string[]]$EditIds, [switch]$TextEntry)
+    param([string]$Window, [string]$Name, [switch]$Prefix, [string[]]$EditIds, [switch]$TextEntry, [System.Windows.Automation.ControlType]$ControlType)
     $root = [System.Windows.Automation.AutomationElement]::RootElement
     $property = [System.Windows.Automation.AutomationElement]::ProcessIdProperty
     $processCondition = [System.Windows.Automation.PropertyCondition]::new($property, $script:app.Id)
@@ -28,6 +28,7 @@ function Wait-Node {
                 continue # The app can replace its accessibility tree while opening a dialog.
             }
             foreach ($node in $nodes) {
+                if ($ControlType -and $node.Current.ControlType -ne $ControlType) { continue }
                 if ($TextEntry -and $node.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { continue }
                 if (($EditIds -and $node.Current.AutomationId -in $EditIds -and
                      $node.Current.ClassName -eq 'Edit') -or

@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke};
 use openlab_core::{Frame, KeyMode, MAX_TIMELINE_FRAMES, MusicalKey, Track, TrackKind, Uuid};
 use openlab_engine::{
-    CaptureOptions, ExportReport, Input, InputMonitor, LivePlayback, Operation, default_format,
+    AudioRouting, CaptureOptions, ExportReport, Input, InputMonitor, LivePlayback, Operation,
     export_wav,
 };
 use openlab_engine::{MixMetrics, analyze_reference, analyze_timeline, export_wav_with_gain};
@@ -27,6 +27,8 @@ use std::{
 };
 
 pub struct Studio {
+    routing: AudioRouting,
+    audio_panel: Option<crate::audio_settings::Panel>,
     project: Option<Project>,
     job: Option<Job>,
     drum_preview: Option<Operation>,
@@ -187,6 +189,8 @@ enum Action {
 impl Studio {
     pub fn new(initial: Option<PathBuf>) -> Self {
         let mut studio = Self {
+            routing: AudioRouting::default(),
+            audio_panel: None,
             project: None,
             job: None,
             drum_preview: None,
@@ -222,6 +226,12 @@ impl Studio {
             && let Err(error) = studio.open(&path)
         {
             studio.fail(error);
+        }
+        match crate::audio_settings::load() {
+            Ok(routing) => studio.routing = routing,
+            Err(error) => {
+                studio.fail(error.context("Could not load audio settings. Using Windows defaults"))
+            }
         }
         studio
     }
@@ -346,7 +356,7 @@ impl Studio {
                             project.drum_preview(track, key)?
                         };
                         self.drum_preview = None;
-                        self.drum_preview = Some(Operation::audition_mix(
+                        self.drum_preview = Some(self.routing.audition_mix(
                             project.root().to_owned(),
                             timeline,
                             0.8,
@@ -550,8 +560,10 @@ impl Studio {
                         .context("Project name is missing")?
                         .to_string_lossy()
                         .into_owned();
-                    let rate =
-                        default_format(Input::OutputLoopback).map_or(48_000, |(_, rate, _)| rate);
+                    let rate = self
+                        .routing
+                        .format(Input::OutputLoopback)
+                        .map_or(48_000, |(_, rate, _)| rate);
                     let mut project = Project::create(&path, name, rate)?;
                     if starter {
                         project.edit(|session| {
@@ -661,18 +673,19 @@ impl Studio {
                         let (reference, _) = self.master.reference.as_ref().unwrap();
                         reference.check()?;
                         ensure!(
-                            default_format(Input::OutputLoopback)?.2 >= 2,
+                            self.routing.format(Input::OutputLoopback)?.2 >= 2,
                             "Matched monitoring requires a stereo output"
                         );
                         self.job =
                             Some(Job::Audition(if matches!(which, MasterAction::ListenMix) {
-                                Operation::audition_mix(
+                                self.routing.audition_mix(
                                     project.root().to_owned(),
                                     project.timeline(0)?,
                                     mix_gain,
                                 )?
                             } else {
-                                Operation::audition_file(reference.path.clone(), ref_gain)?
+                                self.routing
+                                    .audition_file(reference.path.clone(), ref_gain)?
                             }));
                         self.set_status("Playing level-matched audition");
                     }
@@ -804,7 +817,9 @@ impl Studio {
                 };
                 ensure!(project.session().end() > 0, "Add audio or notes to play");
                 let mix = project.live_timeline(&self.record_mutes)?;
-                let op = LivePlayback::start(project.root().to_owned(), mix, start, false)?;
+                let op = self
+                    .routing
+                    .play_live(project.root().to_owned(), mix, start, false)?;
                 self.job = Some(Job::Play(op));
                 self.set_status("Playing");
             }
@@ -830,7 +845,7 @@ impl Studio {
                 // Release preview streams before the recording owns the mic and output.
                 self.input_monitor = None;
                 let mix = project.live_timeline(&self.record_mutes)?;
-                let mut backing = LivePlayback::start_monitored(
+                let mut backing = self.routing.record_live(
                     project.root().to_owned(),
                     mix,
                     self.cursor,
@@ -856,7 +871,11 @@ impl Studio {
                     },
                     Some(backing),
                 ));
-                self.set_status("Recording from the Windows default input");
+                self.set_status(if self.routing.input_id.is_some() {
+                    "Recording from the selected audio input"
+                } else {
+                    "Recording from the Windows default input"
+                });
             }
             Action::Import => {
                 if let Some(path) = FileDialog::new()
@@ -1337,7 +1356,7 @@ impl Studio {
             if let Some(preview) = &self.input_monitor {
                 preview.update(settings, gain);
             } else {
-                self.input_monitor = Some(InputMonitor::start(settings, gain)?);
+                self.input_monitor = Some(self.routing.monitor_input(settings, gain)?);
             }
         } else {
             self.input_monitor = None;
@@ -1461,7 +1480,9 @@ impl eframe::App for Studio {
         let cursor = self.transport_frame();
         let mut seek_to = cursor;
         let mut action = None;
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S))
+        let settings_open = self.audio_panel.is_some();
+        if !settings_open
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S))
             && self.project.is_some()
         {
             action = Some(Action::Save);
@@ -1469,7 +1490,7 @@ impl eframe::App for Studio {
         let editing_text = ctx
             .memory(|memory| memory.focused())
             .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
-        if self.project.is_some() && !editing_text && !editing_blocked {
+        if !settings_open && self.project.is_some() && !editing_text && !editing_blocked {
             if ctx.input_mut(|input| {
                 input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::Z)
             }) {
@@ -1488,7 +1509,8 @@ impl eframe::App for Studio {
                 action = Some(Action::DeleteTrack(track));
             }
         }
-        if action.is_none()
+        if !settings_open
+            && action.is_none()
             && !editing_text
             && !editing_blocked
             && self.drag.is_none()
@@ -1517,7 +1539,8 @@ impl eframe::App for Studio {
                 }
             });
         }
-        if !ctx.wants_keyboard_input()
+        if !settings_open
+            && !ctx.wants_keyboard_input()
             && self.project.is_some()
             && ctx.input(|input| input.key_pressed(egui::Key::Space))
         {
@@ -1549,9 +1572,21 @@ impl eframe::App for Studio {
                     } else {
                         project.session().name.clone()
                     };
-                    let width = (bar.width() - 450.).clamp(108., 290.);
+                    let title_area = egui::Rect::from_x_y_ranges(
+                        bar.left() + 112. ..=bar.right() - 442.,
+                        bar.y_range(),
+                    );
+                    let width = title_area.width().clamp(0., 290.);
+                    let center = bar
+                        .center()
+                        .x
+                        .min(title_area.right() - width / 2.)
+                        .max(title_area.left() + width / 2.);
                     ui.put(
-                        egui::Rect::from_center_size(bar.center(), egui::vec2(width, bar.height())),
+                        egui::Rect::from_center_size(
+                            egui::pos2(center, bar.center().y),
+                            egui::vec2(width, bar.height()),
+                        ),
                         egui::Label::new(RichText::new(title).strong()).truncate(),
                     )
                     .on_hover_text(&project.session().name);
@@ -1570,6 +1605,14 @@ impl eframe::App for Studio {
                                 }
                             }
                         });
+                        if ui
+                            .add_enabled(!busy, egui::Button::new("Audio settings"))
+                            .on_disabled_hover_text("Stop the transport to change audio devices")
+                            .clicked()
+                        {
+                            self.audio_panel =
+                                Some(crate::audio_settings::Panel::new(&self.routing));
+                        }
                         if ui
                             .add_enabled(!busy, egui::Button::new("Open project"))
                             .clicked()
@@ -1771,7 +1814,7 @@ impl eframe::App for Studio {
                         let monitor = ui.add_enabled(
                             !recording || live_monitor.is_some(),
                             egui::Checkbox::new(&mut self.monitor_enabled, "Live OpenTune"),
-                        ).on_hover_text("Hear input channel 1 through OpenTune now and during recording. Use headphones. The take stays dry.");
+                        ).on_hover_text("Hear the input chosen in Audio settings through OpenTune before and during recording. Use headphones. The take stays dry.");
                         if monitor.changed() && self.monitor_enabled {
                             self.vocal.show_tune();
                             self.dock = Some(Dock::Pitch);
@@ -2117,7 +2160,8 @@ impl eframe::App for Studio {
                     });
                 }
                 if let Some(files) = ui.input(|input| {
-                    (!busy && self.project.is_some()).then(|| input.raw.dropped_files.clone())
+                    (!settings_open && !busy && self.project.is_some())
+                        .then(|| input.raw.dropped_files.clone())
                 }) && let Some(path) = files.into_iter().find_map(|file| file.path)
                 {
                     action = Some(Action::Dropped(path));
@@ -2129,8 +2173,8 @@ impl eframe::App for Studio {
         {
             let view = editors::View {
                 cursor,
-                busy: editing_blocked,
-                browse_blocked: busy,
+                busy: editing_blocked || settings_open,
+                browse_blocked: busy || settings_open,
             };
             match editors::show(
                 ctx,
@@ -2165,6 +2209,17 @@ impl eframe::App for Studio {
             && let Err(error) = self.execute(action, frame, ctx)
         {
             self.fail(error);
+        }
+        if let Some(decision) = self.audio_panel.as_mut().and_then(|panel| panel.show(ctx)) {
+            self.audio_panel = None;
+            if let crate::audio_settings::Decision::Apply(routing) = decision {
+                if routing != self.routing {
+                    self.drum_preview = None;
+                    self.input_monitor = None;
+                    self.routing = routing;
+                }
+                self.set_status("Audio settings saved");
+            }
         }
         if let Err(error) = self.sync_monitor() {
             self.monitor_enabled = false;

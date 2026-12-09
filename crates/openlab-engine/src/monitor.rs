@@ -1,13 +1,12 @@
 use crate::{
-    Input, Operation, Report, STALL, Scale, StreamStats, TuneSettings, WORKER_POLL, capture,
-    finite_sample, input_device, melody, name,
+    AudioRouting, Input, Operation, Report, STALL, Scale, StreamStats, TuneSettings, WORKER_POLL,
+    capture,
+    devices::CaptureChannels,
+    finite_sample, melody, name,
     playback::{OutputSource, open_output, write_frame},
 };
-use anyhow::{Context, Result, ensure};
-use cpal::{
-    FromSample, SizedSample,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
-};
+use anyhow::{Result, ensure};
+use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::{
     Arc,
@@ -92,12 +91,20 @@ pub struct InputMonitor {
     control: Arc<MonitorControl>,
 }
 
-impl InputMonitor {
-    pub fn start(tuning: TuneSettings, gain: f32) -> Result<Self> {
+impl AudioRouting {
+    pub fn monitor_input(&self, tuning: TuneSettings, gain: f32) -> Result<InputMonitor> {
         let (send, receive) = channel(tuning, gain);
         let control = Arc::clone(&send.control);
-        let operation = Operation::start(move |stop, stats| preview(send, receive, &stop, stats))?;
-        Ok(Self { operation, control })
+        let routing = self.clone();
+        let operation =
+            Operation::start(move |stop, stats| preview(&routing, send, receive, &stop, stats))?;
+        Ok(InputMonitor { operation, control })
+    }
+}
+
+impl InputMonitor {
+    pub fn start(tuning: TuneSettings, gain: f32) -> Result<Self> {
+        AudioRouting::default().monitor_input(tuning, gain)
     }
 
     pub fn update(&self, tuning: TuneSettings, gain: f32) {
@@ -119,18 +126,18 @@ impl InputMonitor {
 }
 
 fn preview(
+    routing: &AudioRouting,
     send: MonitorSend,
     receive: MonitorReceive,
     stop: &Arc<AtomicBool>,
     stats: Arc<StreamStats>,
 ) -> Result<Report> {
-    let (input, input_spec) = input_device(Input::Default)?;
-    let output = cpal::default_host()
-        .default_output_device()
-        .context("No default audio output")?;
-    let output_spec = output.default_output_config()?;
+    let (input, input_spec) = routing.device(Input::Default)?;
+    let channels = CaptureChannels::new(input_spec.channels(), routing.mono_channel)?;
+    let (output, output_spec) = routing.device(Input::OutputLoopback)?;
     let input_stats = Arc::new(StreamStats::default());
-    let input_stream = capture::open_monitor_input(&input, &input_spec, send, &input_stats, stop)?;
+    let input_stream =
+        capture::open_monitor_input(&input, &input_spec, channels, send, &input_stats, stop)?;
     let output_stream = open_output(
         &output,
         &output_spec,

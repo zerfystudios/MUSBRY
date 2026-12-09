@@ -8,9 +8,22 @@ use openlab_project::{RenderClip, RenderTrack, WavInput};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::time::Instant;
 
+impl AudioRouting {
+    pub fn audition_file(&self, path: PathBuf, gain: f32) -> Result<Operation> {
+        let routing = self.clone();
+        Operation::start(move |stop, stats| play_file(path, gain, &routing, stop, stats))
+    }
+
+    pub fn audition_mix(&self, path: PathBuf, timeline: Timeline, gain: f32) -> Result<Operation> {
+        let routing = self.clone();
+        Operation::start(move |stop, stats| play(path, timeline, gain, &routing, stop, stats))
+    }
+}
+
 pub(super) fn play_file(
     path: PathBuf,
     gain: f32,
+    routing: &AudioRouting,
     stop: Arc<AtomicBool>,
     stats: Arc<StreamStats>,
 ) -> Result<Report> {
@@ -41,13 +54,14 @@ pub(super) fn play_file(
             end: info.frames,
         }],
     };
-    play(path, timeline, gain, stop, stats)
+    play(path, timeline, gain, routing, stop, stats)
 }
 
 pub(super) fn play(
     path: PathBuf,
     timeline: Timeline,
     gain: f32,
+    routing: &AudioRouting,
     stop: Arc<AtomicBool>,
     stats: Arc<StreamStats>,
 ) -> Result<Report> {
@@ -55,10 +69,7 @@ pub(super) fn play(
         (0.0..=1.0).contains(&gain),
         "Monitor gain must be within 0–1"
     );
-    let device = cpal::default_host()
-        .default_output_device()
-        .context("No default audio output")?;
-    let spec = device.default_output_config()?;
+    let (device, spec) = routing.device(Input::OutputLoopback)?;
     let device_rate = spec.sample_rate();
     let mut mixer = Mixer::open(timeline)?;
     mixer.preroll(|| stop.load(Relaxed))?;

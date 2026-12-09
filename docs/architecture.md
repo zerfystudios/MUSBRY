@@ -15,12 +15,12 @@
 | `openlab-tools` | Planned cancellable offline jobs and optional model workers. |
 | `openlab-library` | Planned presets, packs and migration transforms. |
 
-The renderer uses eframe/egui with the measured OpenGL backend by default. A Direct3D 12 build is available for comparison. Rust handles the audio path through CPAL/WASAPI shared mode with Windows default input and output formats. The diagnostic CLI retains explicit loopback tests. The UI uses the specification's dark palette and an original provisional play/waveform mark. The production brand assets and name review remain release work.
+The renderer uses eframe/egui with the measured OpenGL backend by default. A Direct3D 12 build is available for comparison. Rust handles the audio path through CPAL/WASAPI shared mode using each selected endpoint's native mix format. Audio settings store CPAL endpoint IDs and an optional mono input channel in local preferences. Each worker resolves its endpoint at stream open. A disconnected explicit device produces an error. The diagnostic CLI retains its Windows-default loopback tests. The UI uses the specification's dark palette and an original provisional play/waveform mark. The production brand assets and name review remain release work.
 
 ## Audio ownership
 
 ```
-Windows default input -> CPAL callback -> bounded SPSC queue -> writer worker -> Media WAV
+Selected input -> CPAL callback (mono channel or first pair) -> bounded SPSC queue -> writer worker -> Media WAV
 Session snapshot + WAV readers -> block mixer -> bounded SPSC queue -> CPAL callback -> output
 Session snapshot + WAV readers -> block mixer -> new stereo WAV
 ```

@@ -2275,6 +2275,7 @@ dependencies = [
  "openlab-testkit",
  "rtrb",
  "rustfft",
+ "serde",
  "tempfile",
 ]
 

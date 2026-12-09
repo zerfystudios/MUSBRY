@@ -30,6 +30,10 @@ Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-ar
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-live.ps1` on Windows with default input and output devices. Pass `-ProjectRate 44100 -SourceRate 32000` to exercise mismatched-rate import and device I/O. The test checks a ruler click and drag during playback, gain and FX edits, track creation, simultaneous microphone capture with backing, and per-take mute and unmute from the arrangement and console. It records a short local microphone fixture in its artifacts directory. With headphones connected, pass `-OpenTune` to also verify preview before recording, live correction changes, independent backing playback, and enabling the return during a dry take on an empty arrangement. The Rust monitor tests measure DSP delay and pitching with simulated device callbacks.
 
+Pass the Windows endpoint names as `-InputDevice '…' -OutputDevice '…' -MonoChannel 2` to exercise Audio settings. Choose a channel present on the device. The script selects both devices in the studio, reopens it with isolated preferences, cancels a change, and checks the saved take's mono WAV header. Combine this with `-OpenTune` to exercise the same route before and during capture.
+
+To check the signal at a specific stereo output, set `$env:OPENLAB_TEST_OUTPUT` to its endpoint name and run `cargo test --release --locked -p openlab-engine --lib selected_output_loopback -- --ignored --nocapture`. This plays a quiet chirp on the right channel and correlates it against a mono WAV recorded through WASAPI render loopback.
+
 ## FX rack
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-fx.ps1 -Screenshot` on Windows. The test applies Laroi Preset, checks bypass and undo, exports and reloads the preset, and renders a wet WAV with its tail. Pass `-PresetName midwxst` to run the same checks with the 31% mix, 21% size and 10% tone Room Reverb settings.

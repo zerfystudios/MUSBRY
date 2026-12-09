@@ -1,16 +1,18 @@
 use super::*;
 use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
+use devices::CaptureChannels;
 use live::RecordClock;
 use monitor::MonitorSend;
 use openlab_core::MAX_TIMELINE_FRAMES;
 use openlab_dsp::Resampler;
-use openlab_project::{MAX_CHANNELS, RecordingWav, validate_format};
+use openlab_project::{RecordingWav, validate_format};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Route {
+    pub routing: AudioRouting,
     pub clock: Option<Arc<RecordClock>>,
     pub monitor: Option<MonitorSend>,
 }
@@ -23,9 +25,10 @@ pub(super) fn record(
     stats: Arc<StreamStats>,
     route: Route,
 ) -> Result<Report> {
-    let (device, spec) = input_device(options.input)?;
+    let (device, spec) = route.routing.device(options.input)?;
     let mut format = spec.config();
-    format.channels = format.channels.min(MAX_CHANNELS);
+    let channels = CaptureChannels::new(format.channels, route.routing.mono_channel)?;
+    format.channels = channels.count();
     let native_rate = format.sample_rate;
     validate_format(native_rate, format.channels)?;
     format.sample_rate = project_rate.unwrap_or(native_rate);
@@ -36,6 +39,7 @@ pub(super) fn record(
         "Capture length is outside the supported RIFF WAV frame range"
     );
     let length = CaptureLength {
+        channels,
         input_frames: (target as u64 * u64::from(native_rate))
             .div_ceil(u64::from(format.sample_rate)),
         file_frames: target as u64,
@@ -106,6 +110,7 @@ pub(super) fn record(
 
 #[derive(Clone, Copy)]
 struct CaptureLength {
+    channels: CaptureChannels,
     input_frames: u64,
     file_frames: u64,
     file_rate: u32,
@@ -173,11 +178,13 @@ fn write_frame(
 pub(super) fn open_monitor_input(
     device: &cpal::Device,
     spec: &cpal::SupportedStreamConfig,
+    channels: CaptureChannels,
     monitor: MonitorSend,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
 ) -> Result<cpal::Stream> {
     let length = CaptureLength {
+        channels,
         input_frames: u64::MAX,
         file_frames: u64::MAX,
         file_rate: spec.sample_rate(),
@@ -190,6 +197,7 @@ pub(super) fn open_monitor_input(
         stats,
         stop,
         Route {
+            routing: AudioRouting::default(),
             clock: None,
             monitor: Some(monitor),
         },
@@ -228,7 +236,9 @@ fn input_stream<T: SizedSample>(
     length: CaptureLength,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
-    Route { clock, mut monitor }: Route,
+    Route {
+        clock, mut monitor, ..
+    }: Route,
 ) -> Result<cpal::Stream>
 where
     f32: FromSample<T>,
@@ -279,12 +289,7 @@ where
                 .skip(skip)
                 .take((length.input_frames - frames) as usize)
             {
-                let frame = [
-                    finite_sample(f32::from_sample_(input[0])),
-                    input
-                        .get(1)
-                        .map_or(0.0, |&sample| finite_sample(f32::from_sample_(sample))),
-                ];
+                let frame = length.channels.read(input);
                 if let Some(producer) = &mut producer
                     && producer.push(frame).is_err()
                 {
@@ -292,8 +297,7 @@ where
                     break;
                 }
                 if let Some(sender) = &mut monitor {
-                    // The monitored microphone uses input channel one. The WAV still
-                    // receives the original channels from the independent capture queue.
+                    // In pair mode the tuner uses the first channel of the dry take.
                     sender.push(frame[0]);
                 }
                 levels[0] = levels[0].max(frame[0].abs());

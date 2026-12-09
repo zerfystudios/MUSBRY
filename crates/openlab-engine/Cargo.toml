@@ -15,6 +15,7 @@ openlab-dsp.workspace = true
 openlab-project.workspace = true
 openlab-testkit.workspace = true
 rtrb.workspace = true
+serde.workspace = true
 rustfft = "=6.4.1"
 tempfile.workspace = true
 

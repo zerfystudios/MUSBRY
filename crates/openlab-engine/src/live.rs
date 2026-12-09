@@ -36,11 +36,19 @@ pub struct LivePlayback {
     record_clock: Option<Arc<RecordClock>>,
     monitor_send: Option<MonitorSend>,
     monitor_control: Option<Arc<MonitorControl>>,
+    routing: AudioRouting,
 }
 
-impl LivePlayback {
-    pub fn start(path: PathBuf, mix: LiveTimeline, at: Frame, backing: bool) -> Result<Self> {
-        Self::start_with_monitor(
+impl AudioRouting {
+    pub fn play_live(
+        &self,
+        path: PathBuf,
+        mix: LiveTimeline,
+        at: Frame,
+        backing: bool,
+    ) -> Result<LivePlayback> {
+        LivePlayback::start_with_monitor(
+            self,
             path,
             mix,
             at,
@@ -49,14 +57,15 @@ impl LivePlayback {
         )
     }
 
-    pub fn start_monitored(
+    pub fn record_live(
+        &self,
         path: PathBuf,
         mix: LiveTimeline,
         at: Frame,
         tuning: TuneSettings,
         gain: f32,
         align_to_backing: bool,
-    ) -> Result<Self> {
+    ) -> Result<LivePlayback> {
         ensure!(
             (0.0..=1.0).contains(&tuning.amount)
                 && (0.0..=160.0).contains(&tuning.retune_ms)
@@ -68,10 +77,35 @@ impl LivePlayback {
             // A microphone-only take can start capturing while the output opens.
             clock.playback_ns.store(u64::MAX, Relaxed);
         }
-        Self::start_with_monitor(path, mix, at, Some(Arc::new(clock)), Some((tuning, gain)))
+        LivePlayback::start_with_monitor(
+            self,
+            path,
+            mix,
+            at,
+            Some(Arc::new(clock)),
+            Some((tuning, gain)),
+        )
+    }
+}
+
+impl LivePlayback {
+    pub fn start(path: PathBuf, mix: LiveTimeline, at: Frame, backing: bool) -> Result<Self> {
+        AudioRouting::default().play_live(path, mix, at, backing)
+    }
+
+    pub fn start_monitored(
+        path: PathBuf,
+        mix: LiveTimeline,
+        at: Frame,
+        tuning: TuneSettings,
+        gain: f32,
+        align_to_backing: bool,
+    ) -> Result<Self> {
+        AudioRouting::default().record_live(path, mix, at, tuning, gain, align_to_backing)
     }
 
     fn start_with_monitor(
+        routing: &AudioRouting,
         path: PathBuf,
         mix: LiveTimeline,
         at: Frame,
@@ -86,9 +120,13 @@ impl LivePlayback {
         control.position.store(at, Relaxed);
         let clock = record_clock.clone();
         let output_control = Arc::clone(&control);
+        let destination = LiveDestination {
+            path,
+            routing: routing.clone(),
+        };
         let operation = Operation::start(move |stop, stats| {
             let result = run(
-                path,
+                destination,
                 mix,
                 &stop,
                 stats,
@@ -105,6 +143,7 @@ impl LivePlayback {
             result
         })?;
         Ok(Self {
+            routing: routing.clone(),
             operation,
             control,
             record_clock,
@@ -156,6 +195,7 @@ impl LivePlayback {
             .clone()
             .context("Playback was not started for recording")?;
         let route = capture::Route {
+            routing: self.routing.clone(),
             clock: Some(clock),
             monitor: self.monitor_send.take(),
         };
@@ -178,8 +218,13 @@ impl LivePlayback {
     }
 }
 
-fn run(
+struct LiveDestination {
     path: PathBuf,
+    routing: AudioRouting,
+}
+
+fn run(
+    LiveDestination { path, routing }: LiveDestination,
     mut mix: LiveTimeline,
     stop: &AtomicBool,
     stats: Arc<StreamStats>,
@@ -187,10 +232,7 @@ fn run(
     clock: Option<&Arc<RecordClock>>,
     monitor: Option<MonitorReceive>,
 ) -> Result<Report> {
-    let device = cpal::default_host()
-        .default_output_device()
-        .context("No default audio output")?;
-    let spec = device.default_output_config()?;
+    let (device, spec) = routing.device(Input::OutputLoopback)?;
     let config = spec.config();
     let rate = mix.timeline.sample_rate;
     let device_rate = config.sample_rate;
