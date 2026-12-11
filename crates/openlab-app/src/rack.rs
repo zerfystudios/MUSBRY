@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use eframe::egui::{self, Color32, FontId, RichText, Stroke, Vec2};
 use openlab_core::{Track, Uuid};
-use openlab_dsp::{Effect, FACTORY_CHAINS, GRAPHIC_BANDS, Insert, LAROI_PRESET, PRESETS, VocalFx};
+use openlab_dsp::{Effect, FACTORY_CHAINS, GRAPHIC_BANDS, Insert, PRESETS, VOCAL_STOCK, VocalFx};
 use openlab_project::Project;
 use std::ops::RangeInclusive;
 
@@ -49,7 +49,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project, id: Uuid, busy: bool) -> R
                                     ui.add_enabled_ui(track.inserts.len() < LIMIT, |ui| {
                                         ui.menu_button("Add stock effect", |ui| {
                                             ui.set_min_width(175.);
-                                            for effect in LAROI_PRESET.iter().copied() {
+                                            for effect in VOCAL_STOCK.iter().copied() {
                                                 if ui.button(effect.name()).clicked() {
                                                     action = Some(Edit::Add(effect));
                                                     ui.close();
@@ -250,7 +250,7 @@ fn effect_card(
     let wide = matches!(
         insert.settings,
         Effect::Vocal {
-            processor: VocalFx::FilterDelay { .. }
+            processor: VocalFx::FilterDelay { .. } | VocalFx::KneeComp { .. },
         }
     );
     let width = if wide {
@@ -330,6 +330,10 @@ fn effect_card(
                                 }
                             });
                         }
+                        if let Effect::Vocal { processor: VocalFx::DeEsser { split_band, .. } } = &mut settings {
+                            ui.checkbox(split_band, "Split band")
+                                .on_hover_text("Reduce highs during sibilance while preserving the body of the vocal.");
+                        }
                     }
                 });
                 if settings != insert.settings {
@@ -391,25 +395,39 @@ fn parameters(effect: &mut Effect) -> Vec<Param<'_>> {
                 attack_ms,
                 release_ms,
                 knee,
+                makeup_db,
+                mix,
             } => vec![
                 p("Attack", attack_ms, 0.1..=150.0, " ms"),
                 p("Release", release_ms, 5.0..=1000.0, " ms"),
                 p("Threshold", threshold, -80.0..=0.0, " dB"),
                 p("Ratio", ratio, 1.0..=20.0, ":1"),
                 p("Knee", knee, 0.0..=24.0, " dB"),
+                p("Makeup", makeup_db, -12.0..=24.0, " dB"),
+                p("Mix", mix, 0.0..=1.0, "%"),
             ],
             VocalFx::Gate {
                 threshold,
                 attack_ms,
                 release_ms,
+                hold_ms,
+                range_db,
             } => vec![
                 p("Threshold", threshold, -80.0..=0.0, " dB"),
                 p("Attack", attack_ms, 0.1..=100.0, " ms"),
                 p("Release", release_ms, 10.0..=1000.0, " ms"),
+                p("Hold", hold_ms, 0.0..=500.0, " ms"),
+                p("Range", range_db, 0.0..=80.0, " dB"),
             ],
-            VocalFx::DeEsser { threshold, hz } => vec![
+            VocalFx::DeEsser {
+                threshold,
+                hz,
+                range_db,
+                ..
+            } => vec![
                 p("Threshold", threshold, -80.0..=0.0, " dB"),
                 p("Frequency", hz, 2000.0..=16000.0, " Hz"),
+                p("Range", range_db, 0.0..=24.0, " dB"),
             ],
             VocalFx::ToneEq {
                 low,
@@ -439,10 +457,16 @@ fn parameters(effect: &mut Effect) -> Vec<Param<'_>> {
                 p("Wet", wet, 0.0..=1.0, "%"),
                 p("Level", level, -15.0..=15.0, " dB"),
             ],
-            VocalFx::Room { mix, size, tone } => vec![
+            VocalFx::Room {
+                mix,
+                size,
+                tone,
+                pre_delay_ms,
+            } => vec![
                 p("Mix", mix, 0.0..=1.0, "%"),
                 p("Size", size, 0.0..=1.0, "%"),
                 p("Tone", tone, 0.0..=1.0, "%"),
+                p("Pre-delay", pre_delay_ms, 0.0..=200.0, " ms"),
             ],
             VocalFx::GraphicEq { .. } => vec![],
         },
@@ -460,7 +484,7 @@ fn knob(ui: &mut egui::Ui, p: &mut Param<'_>, ink: Color32) {
                     ui.allocate_exact_size(Vec2::new(34., 31.), egui::Sense::drag());
                 let key = response.id;
                 let (min, max) = (*p.range.start(), *p.range.end());
-                let logarithmic = p.units == " Hz" || p.units == " ms";
+                let logarithmic = min > 0. && matches!(p.units, " Hz" | " ms");
                 let normalized = |v: f32| {
                     if logarithmic {
                         (v / min).ln() / (max / min).ln()
@@ -522,11 +546,7 @@ fn knob(ui: &mut egui::Ui, p: &mut Param<'_>, ink: Color32) {
                         egui::DragValue::new(&mut displayed)
                             .range(min * factor..=max * factor)
                             .speed((max - min) * factor / 160.)
-                            .suffix(if matches!(p.units, "%" | ":1") {
-                                p.units
-                            } else {
-                                ""
-                            })
+                            .suffix(p.units)
                             .max_decimals(if p.units == " Hz" || p.units == "%" {
                                 0
                             } else {

@@ -162,7 +162,7 @@ pub fn render_pitch(
     }
     let mut input = pitch_source(clip, rate)?;
     let info = input.info();
-    write_pitch_asset(path, rate, info.channels, |output| {
+    write_rendered_asset(path, rate, info.channels, |output| {
         render_edits(&mut input, output, clip, edits, settings, cancelled)
     })
 }
@@ -175,26 +175,26 @@ pub(crate) fn pitch_source(clip: &RenderClip, rate: u32) -> Result<WavInput> {
             && info.frames == clip.source_frames
             && clip.source_start <= info.frames
             && clip.frames <= info.frames - clip.source_start,
-        "Pitch source changed"
+        "Clip source changed"
     );
     Ok(input)
 }
 
-pub(crate) fn write_pitch_asset(
+pub(crate) fn write_rendered_asset(
     path: &Path,
     rate: u32,
     channels: u16,
     render: impl FnOnce(&mut RecordingWav) -> Result<()>,
 ) -> Result<()> {
     let mut stage =
-        tempfile::NamedTempFile::new_in(path.parent().context("Pitch output needs a directory")?)?;
+        tempfile::NamedTempFile::new_in(path.parent().context("Audio output needs a directory")?)?;
     let mut output = RecordingWav::from_file(stage.reopen()?, rate, channels)?;
     render(&mut output)?;
     output.finish()?;
     stage.as_file_mut().sync_all()?;
     stage
         .persist_noclobber(path)
-        .context("Save new rendered pitch asset")?;
+        .context("Save new rendered audio asset")?;
     Ok(())
 }
 

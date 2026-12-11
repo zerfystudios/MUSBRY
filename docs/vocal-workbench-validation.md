@@ -12,6 +12,23 @@ OpenPitch uses the open-source Rust port of Signalsmith Stretch. [audio-stretch 
 
 Project schema 4 adds an optional processed asset and frame offset to clips. The original media remains in the session. Hear original/processed is a durable source toggle with undo. Clip movement, trimming, fades, splitting, the waveform and offline/real-time mixdown use the chosen source without shifting the clip on the timeline. Each subsequent pitch render starts from the dry audio. External plugin renders take the currently audible source, so they can follow a pitch render. Saving and reopening retains the audio and bypass state.
 
+## Denoise
+
+Right-click a vocal audio clip in Arrangement while stopped and choose **Denoise**. OpenLab estimates a stationary noise profile where the recording contains suitable material, then runs RNNoise locally. The background job can be cancelled. The mix retains more of the input when the model detects voicing so sustained notes and consonants keep their character. The result keeps the selected trim, timing, fades, sample rate and channel layout.
+
+Schema 9 stores a cleaned dry source alongside the original WAV and the existing optional rendered source. When a clip already has a pitch or plugin render, Denoise also cleans that version and preserves its bypass state. Pitch analysis and subsequent pitch renders use the cleaned dry take. Trim, split, duplicate, copy and paint edits carry the cleaned source. Undo restores both pre-denoise source references in one step. Existing projects load with their existing source selections.
+
+The denoiser targets stationary background sound on isolated vocal recordings. Overlapping voices, music, strong room reflections and extremely quiet syllables still need broader listening validation. The Rust regression measures power reduction on hiss and 120 Hz hum and verifies voiced alignment and stereo separation at 44.1, 48 and 96 kHz. In a separate controlled run with two Windows synthesized voices, added hiss and 120 Hz hum, the release engine reduced the noise in gaps by 14.9 dB and reduced total error against the clean references by 4.8 to 5.0 dB.
+
+## Stock vocal controls
+
+- **Digital Compressor** uses linked stereo gain, an adjustable knee, makeup gain, and a dry/wet mix for parallel compression.
+- **Noise Gate** keeps an adjustable hold time before gain falls toward the closed range. A limited range can leave some room tone between phrases.
+- **De-Esser** tracks the high-frequency envelope. **Split band** attenuates the highs during sibilance. Turn it off for wideband operation. **Range** caps gain reduction in either mode.
+- **Room Reverb** delays the wet input with **Pre-delay** while keeping the dry vocal in place.
+
+The **Add stock effect** menu uses independent vocal starting points. Laroi Preset, midwxst, and older saved racks retain their existing settings by default. The same DSP runs in the track mix, render, and live stock rack.
+
 Eight factory racks combine existing OpenLab filters, equalizer, compressor, saturation and delay. They load as a single undo step and can be saved as portable rack presets.
 
 ## Live monitoring

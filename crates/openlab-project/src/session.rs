@@ -1,8 +1,9 @@
 use crate::{WavInfo, WavInput};
 use anyhow::{Context, Result, ensure};
 use openlab_core::{
-    Asset, DrumChannel, DrumSource, Frame, GainPoint, MAX_DRUM_SAMPLE_SECONDS, MAX_TIMELINE_FRAMES,
-    MusicalKey, Note, Session, Track, TrackKind, Uuid, stock_drum_frames,
+    Asset, Clip, DrumChannel, DrumSource, Frame, GainPoint, MAX_DRUM_SAMPLE_SECONDS,
+    MAX_TIMELINE_FRAMES, MediaSlice, MusicalKey, Note, Session, Track, TrackKind, Uuid,
+    stock_drum_frames,
 };
 use openlab_dsp::{Insert, Resampler, resampled_frames};
 use std::{
@@ -464,7 +465,7 @@ impl Project {
             (Vec::new(), Vec::new())
         } else {
             for clip in track.clips.iter().filter(|clip| clip.audible()) {
-                clips.push(self.render_clip(clip, false)?);
+                clips.push(self.render_clip(clip, clip.playback_source())?);
             }
             (track.notes.clone(), track.inserts.clone())
         };
@@ -636,30 +637,25 @@ impl Project {
     }
 
     pub fn source_clip(&self, id: Uuid) -> Result<RenderClip> {
-        self.clip_source(id, true)
+        let clip = self.audio_clip(id)?;
+        self.render_clip(clip, clip.dry_source())
     }
 
     pub fn audible_clip_source(&self, id: Uuid) -> Result<RenderClip> {
-        self.clip_source(id, false)
+        let clip = self.audio_clip(id)?;
+        self.render_clip(clip, clip.playback_source())
     }
 
-    fn clip_source(&self, id: Uuid, dry: bool) -> Result<RenderClip> {
-        let clip = self
-            .session
+    pub fn audio_clip(&self, id: Uuid) -> Result<&Clip> {
+        self.session
             .tracks
             .iter()
             .flat_map(|t| &t.clips)
             .find(|c| c.id == id)
-            .context("Select an audio clip")?;
-        self.render_clip(clip, dry)
+            .context("Select an audio clip")
     }
 
-    fn render_clip(&self, clip: &openlab_core::Clip, dry: bool) -> Result<RenderClip> {
-        let (id, offset) = if dry {
-            (clip.asset, clip.source_start)
-        } else {
-            clip.playback_source()
-        };
+    fn render_clip(&self, clip: &Clip, (id, offset): (Uuid, Frame)) -> Result<RenderClip> {
         let asset = &self.session.assets[&id];
         Ok(RenderClip {
             path: self.media_file(id, asset)?,
@@ -670,6 +666,83 @@ impl Project {
             fade_in: clip.fade_in,
             fade_out: clip.fade_out,
             channels: asset.channels,
+        })
+    }
+
+    pub fn denoise_sources(&self, id: Uuid) -> Result<(RenderClip, Option<RenderClip>)> {
+        let clip = self
+            .session
+            .tracks
+            .iter()
+            .filter(|track| track.accepts_audio())
+            .flat_map(|track| &track.clips)
+            .find(|clip| clip.id == id)
+            .context("Select a clip on an unfrozen audio track")?;
+        ensure!(clip.denoised.is_none(), "This clip is already denoised");
+        let dry = self.render_clip(clip, clip.dry_source())?;
+        // Render the pitch or plugin version too, even if it is currently bypassed.
+        let processed = clip
+            .processed
+            .map(|source| self.render_clip(clip, (source.asset, source.source_start)))
+            .transpose()?;
+        Ok((dry, processed))
+    }
+
+    pub fn attach_denoised(&mut self, id: Uuid, dry: Uuid, processed: Option<Uuid>) -> Result<()> {
+        let (dry_source, processed_source) = self.denoise_sources(id)?;
+        ensure!(
+            !self.session.assets.contains_key(&dry)
+                && processed
+                    .is_none_or(|asset| asset != dry && !self.session.assets.contains_key(&asset)),
+            "Denoise needs new audio assets"
+        );
+        ensure!(
+            processed.is_some() == processed_source.is_some(),
+            "Clip processing changed"
+        );
+        let validated = |target, source: &RenderClip, name: &str| {
+            let info = self.asset_target(target)?.inspect()?;
+            ensure!(
+                info.frames == source.frames && info.channels == source.channels,
+                "Denoise changed the clip length or channel layout"
+            );
+            Ok(Asset {
+                name: name.into(),
+                frames: info.frames,
+                channels: info.channels,
+            })
+        };
+        let dry_asset = validated(dry, &dry_source, "Denoised audio")?;
+        let processed_asset = processed
+            .zip(processed_source)
+            .map(|(target, source)| -> Result<_> {
+                let previous = self
+                    .audio_clip(id)?
+                    .processed
+                    .context("Clip processing changed")?;
+                let name = &self.session.assets[&previous.asset].name;
+                Ok((target, validated(target, &source, name)?))
+            })
+            .transpose()?;
+        self.edit(|song| {
+            let clip = song
+                .tracks
+                .iter_mut()
+                .flat_map(|track| &mut track.clips)
+                .find(|clip| clip.id == id)
+                .context("Clip was removed")?;
+            clip.denoised = Some(MediaSlice {
+                asset: dry,
+                source_start: 0,
+            });
+            song.assets.insert(dry, dry_asset);
+            if let Some((id, asset)) = processed_asset {
+                let previous = clip.processed.as_mut().context("Clip processing changed")?;
+                previous.asset = id;
+                previous.source_start = 0;
+                song.assets.insert(id, asset);
+            }
+            Ok(())
         })
     }
 

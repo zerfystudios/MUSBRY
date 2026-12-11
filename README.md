@@ -35,6 +35,8 @@ See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 
 **Laroi Preset** and **midwxst** use seven native stock effects to recreate the supplied vocal chains. **midwxst** uses 31% reverb mix, 21% size and 10% tone. Open a track’s **FX rack → Factory chains** to load either preset. [Settings and effect mapping](docs/laroi-preset.md)
 
+Right-click a recorded or imported vocal clip while stopped and choose **Denoise**. OpenLab reduces hiss, hum, and other steady background noise locally, keeps the original WAV, and applies the result as one undoable edit. Existing pitch and plugin processing stays in the signal path. The vocal rack includes compressor **Mix** and **Makeup**, de-esser **Split band** and **Range**, gate **Hold** and **Range**, and room reverb **Pre-delay**.
+
 ## First project
 
 1. Click **New project** and choose a name and location. OpenLab creates a folder with a `.openlab` extension. To reopen it, choose `Project.openlab` inside that folder.
@@ -59,7 +61,7 @@ New projects start at the selected output's rate, with a 48 kHz fallback for off
 - Add a **Synth track** to open the piano roll, or add a **Drum track** to open the 16-step rack. Click a drum step to toggle it and right-click a lit step to set velocity. Widen the right edge of the sequencer to reveal more 16-step bars. Use **Add stock sound** or **Add WAV channel** to expand the kit. Click a channel’s sound name to open its sampler. Click **Roll** for that sound’s pitched notes, lengths, and velocity. The **MIDI** menu imports and exports Standard MIDI Files. [Drum sampler controls](docs/drum-sampler.md)
 - **Ctrl-click** audio clips to build a selection across tracks, then drag any selected clip to move the group. OpenLab keeps the spacing between clips. Press **Delete** to remove the selected clips and **Ctrl+Z** to undo the edit.
 - Press **Ctrl+C** to copy and **Ctrl+V** to paste at the playhead. Leave the group selected to paste into the same lanes, or choose a destination audio track. The right-click copy and paste commands also work for groups and paste at the clicked time. Copies keep their trims, fades, and pitch renders.
-- Right-click a track name or its left-hand header and choose **Duplicate track** to create a copy directly below it. Selecting a header and using **Ctrl+C** and **Ctrl+V** still copies whole tracks within the project. The **Track** menu also has duplicate, copy, paste and reorder commands.
+- Double-click a track name, select the track and press **F2**, or right-click its header and choose **Rename track**. Press **Enter** to save the name or **Esc** to cancel. The same menu has **Duplicate track**. Selecting a header and using **Ctrl+C** and **Ctrl+V** copies whole tracks within the project.
 - Enable **Paint repeats** in **Clip controls**, then right-drag an audio clip to place consecutive copies at its edited length. One undo removes the stroke.
 - Click a track header and press **Delete** to remove the track. Press **Ctrl+Z** or **Ctrl+Shift+Z** to undo or redo edits within the open session. OpenLab keeps all project-owned source WAVs.
 

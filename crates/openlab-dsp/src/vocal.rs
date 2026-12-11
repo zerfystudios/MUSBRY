@@ -1,8 +1,18 @@
 use crate::{Effect, biquad, db_gain, delay_frames, finite};
 use serde::{Deserialize, Serialize};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 pub const GRAPHIC_BANDS: [f32; 7] = [100., 200., 400., 800., 1600., 3200., 6400.];
+
+const fn full_mix() -> f32 {
+    1.
+}
+const fn gate_range() -> f32 {
+    72.0412
+}
+const fn de_esser_range() -> f32 {
+    18.
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -13,15 +23,27 @@ pub enum VocalFx {
         attack_ms: f32,
         release_ms: f32,
         knee: f32,
+        #[serde(default)]
+        makeup_db: f32,
+        #[serde(default = "full_mix")]
+        mix: f32,
     },
     Gate {
         threshold: f32,
         attack_ms: f32,
         release_ms: f32,
+        #[serde(default)]
+        hold_ms: f32,
+        #[serde(default = "gate_range")]
+        range_db: f32,
     },
     DeEsser {
         threshold: f32,
         hz: f32,
+        #[serde(default)]
+        split_band: bool,
+        #[serde(default = "de_esser_range")]
+        range_db: f32,
     },
     ToneEq {
         low: f32,
@@ -46,6 +68,8 @@ pub enum VocalFx {
         mix: f32,
         size: f32,
         tone: f32,
+        #[serde(default)]
+        pre_delay_ms: f32,
     },
 }
 impl VocalFx {
@@ -71,24 +95,39 @@ impl VocalFx {
                 attack_ms,
                 release_ms,
                 knee,
+                makeup_db,
+                mix,
             } => {
                 threshold_ok(threshold)
                     && (1.0..=20.0).contains(&ratio)
                     && (0.1..=150.0).contains(&attack_ms)
                     && (5.0..=1000.0).contains(&release_ms)
                     && (0.0..=24.0).contains(&knee)
+                    && (-12.0..=24.0).contains(&makeup_db)
+                    && unit(mix)
             }
             Self::Gate {
                 threshold,
                 attack_ms,
                 release_ms,
+                hold_ms,
+                range_db,
             } => {
                 threshold_ok(threshold)
                     && (0.1..=100.0).contains(&attack_ms)
                     && (10.0..=1000.0).contains(&release_ms)
+                    && (0.0..=500.0).contains(&hold_ms)
+                    && (0.0..=80.0).contains(&range_db)
             }
-            Self::DeEsser { threshold, hz } => {
-                threshold_ok(threshold) && (2_000.0..=16_000.0).contains(&hz)
+            Self::DeEsser {
+                threshold,
+                hz,
+                range_db,
+                ..
+            } => {
+                threshold_ok(threshold)
+                    && (2_000.0..=16_000.0).contains(&hz)
+                    && (0.0..=24.0).contains(&range_db)
             }
             Self::ToneEq {
                 low,
@@ -114,7 +153,12 @@ impl VocalFx {
                     && db(level)
             }
             Self::GraphicEq { bands, level } => bands.into_iter().all(db) && db(level),
-            Self::Room { mix, size, tone } => [mix, size, tone].into_iter().all(unit),
+            Self::Room {
+                mix,
+                size,
+                tone,
+                pre_delay_ms,
+            } => [mix, size, tone].into_iter().all(unit) && (0.0..=200.0).contains(&pre_delay_ms),
         }
     }
     pub(crate) fn tail(self, rate: u32) -> u64 {
@@ -129,8 +173,18 @@ impl VocalFx {
                 };
                 delay_frames(ms, rate) as u64 * turns + u64::from(rate) / 2
             }
-            Self::Room { mix, size, .. } if mix > 0. => {
+            Self::Room {
+                mix,
+                size,
+                pre_delay_ms,
+                ..
+            } if mix > 0. => {
                 (f64::from(rate) * (room_decay(size) * 2.0 + 0.25)).ceil() as u64
+                    + if pre_delay_ms > 0. {
+                        delay_frames(pre_delay_ms, rate) as u64
+                    } else {
+                        0
+                    }
             }
             Self::ToneEq { low, mid, high, .. } if low != 0. || mid != 0. || high != 0. => {
                 u64::from(rate) / 4
@@ -149,17 +203,24 @@ pub(crate) enum VocalProcessor {
         slope: f64,
         knee: f64,
         follower: Follower,
+        makeup: f64,
+        mix: f64,
     },
     Gate {
         open: f64,
         follower: Follower,
         gain: Follower,
         is_open: bool,
+        floor: f64,
+        hold: usize,
+        remaining: usize,
     },
     DeEss {
         high: Biquad,
         follower: Follower,
         threshold: f64,
+        range: f64,
+        split: Option<Biquad>,
     },
     Eq {
         filters: Vec<Biquad>,
@@ -190,26 +251,46 @@ impl VocalProcessor {
                 attack_ms,
                 release_ms,
                 knee,
+                makeup_db,
+                mix,
             } => Self::Comp {
                 threshold: threshold.into(),
                 slope: 1. / f64::from(ratio) - 1.,
                 knee: knee.into(),
                 follower: Follower::new(rate, attack_ms, release_ms),
+                makeup: db_gain(makeup_db.into()),
+                mix: mix.into(),
             },
             VocalFx::Gate {
                 threshold,
                 attack_ms,
                 release_ms,
+                hold_ms,
+                range_db,
             } => Self::Gate {
                 open: db_gain(threshold.into()),
                 follower: Follower::new(rate, 0.25, 14.),
                 gain: Follower::new(rate, attack_ms, release_ms),
                 is_open: false,
+                floor: db_gain(-f64::from(range_db)),
+                hold: (f64::from(hold_ms) * f64::from(rate) / 1000.).round() as usize,
+                remaining: 0,
             },
-            VocalFx::DeEsser { threshold, hz } => Self::DeEss {
+            VocalFx::DeEsser {
+                threshold,
+                hz,
+                range_db,
+                split_band,
+            } => Self::DeEss {
                 high: hp(hz),
                 follower: Follower::new(rate, 0.65, 45.),
                 threshold: threshold.into(),
+                range: range_db.into(),
+                split: split_band.then(|| {
+                    let g = (PI * (f64::from(hz) / f64::from(rate)).min(0.45)).tan();
+                    let b = 1. / (1. + g);
+                    Biquad::new([b, -b, 0., (g - 1.) * b, 0.])
+                }),
             },
             VocalFx::ToneEq {
                 low,
@@ -255,7 +336,12 @@ impl VocalProcessor {
                 wet: wet.into(),
                 level: db_gain(level.into()),
             },
-            VocalFx::Room { mix, size, tone } => Self::Reverb(Room::new(rate, mix, size, tone)),
+            VocalFx::Room {
+                mix,
+                size,
+                tone,
+                pre_delay_ms,
+            } => Self::Reverb(Room::new(rate, mix, size, tone, pre_delay_ms)),
         }
     }
 
@@ -266,6 +352,8 @@ impl VocalProcessor {
                 slope,
                 knee,
                 follower,
+                makeup,
+                mix,
             } => {
                 let excess = to_db(follower.follow(peak(frame))) - *threshold;
                 let above = if *knee > 0. && excess.abs() < *knee * 0.5 {
@@ -273,28 +361,51 @@ impl VocalProcessor {
                 } else {
                     excess.max(0.)
                 };
-                frame.map(|s| s * db_gain(above * *slope))
+                let wet = *makeup * db_gain(above * *slope);
+                frame.map(|s| s * (1. + *mix * (wet - 1.)))
             }
             Self::Gate {
                 open,
                 follower,
                 gain,
                 is_open,
+                floor,
+                hold,
+                remaining,
             } => {
                 let level = follower.follow(peak(frame));
-                *is_open = level >= if *is_open { *open * 0.71 } else { *open };
-                let multiplier = gain.follow(if *is_open { 1. } else { 0.00025 });
+                let detected = level >= if *is_open { *open * 0.71 } else { *open };
+                *is_open = detected || *remaining > 0;
+                *remaining = if detected {
+                    *hold
+                } else {
+                    remaining.saturating_sub(1)
+                };
+                let multiplier = if *floor == 1. {
+                    1.
+                } else {
+                    gain.follow(if *is_open { 1. } else { *floor })
+                };
                 frame.map(|s| s * multiplier)
             }
             Self::DeEss {
                 high,
                 follower,
                 threshold,
+                range,
+                split,
             } => {
                 let band = high.process(frame);
                 let above = (to_db(follower.follow(peak(band))) - *threshold).max(0.);
-                let gain = db_gain((-0.74 * above).max(-18.));
-                frame.map(|sample| sample * gain)
+                let gain = db_gain((-0.74 * above).max(-*range));
+                if let Some(filter) = split {
+                    // The complementary low band and the attenuated high band sum
+                    // to the input when no sibilance is detected.
+                    let high = filter.process(frame);
+                    std::array::from_fn(|ch| frame[ch] + high[ch] * (gain - 1.))
+                } else {
+                    frame.map(|sample| sample * gain)
+                }
             }
             Self::Eq { filters, level } => filters
                 .iter_mut()
@@ -435,12 +546,13 @@ pub(crate) struct Room {
     diffusers: [DelayLine; 2],
     mix: f64,
     damp: f64,
+    pre_delay: Option<DelayLine>,
 }
 fn room_decay(size: f32) -> f64 {
     0.24 + 2.35 * f64::from(size)
 }
 impl Room {
-    fn new(rate: u32, mix: f32, size: f32, tone: f32) -> Self {
+    fn new(rate: u32, mix: f32, size: f32, tone: f32, pre_delay_ms: f32) -> Self {
         let scale = 0.85 + 0.65 * size;
         let decay = room_decay(size);
         let combs = [27.7, 33.3, 39.9, 43.5].map(|ms| {
@@ -457,9 +569,18 @@ impl Room {
             diffusers: [5.1, 2.3].map(|ms| DelayLine::new(delay_frames(ms * scale, rate))),
             mix: mix.into(),
             damp: (-TAU * filter_hz / f64::from(rate)).exp(),
+            pre_delay: (pre_delay_ms > 0.)
+                .then(|| DelayLine::new(delay_frames(pre_delay_ms, rate))),
         }
     }
     fn process(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let excitation = if let Some(delay) = &mut self.pre_delay {
+            let delayed = delay.read();
+            delay.push(x);
+            delayed
+        } else {
+            x
+        };
         let mut wet = [0.; 2];
         for (i, c) in self.combs.iter_mut().enumerate() {
             let seen = c.line.read();
@@ -467,7 +588,11 @@ impl Room {
                 finite(seen[ch] * (1. - self.damp) + self.damp * c.damped[ch])
             });
             // Each comb has a different time. Crossfeed pairs for a stereo room from mono input.
-            let feed = if i % 2 == 0 { x } else { [x[1], x[0]] };
+            let feed = if i % 2 == 0 {
+                excitation
+            } else {
+                [excitation[1], excitation[0]]
+            };
             c.line.push(std::array::from_fn(|ch| {
                 feed[ch] * 0.25 + c.feedback * c.damped[ch]
             }));

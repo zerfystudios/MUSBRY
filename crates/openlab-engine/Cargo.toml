@@ -10,6 +10,7 @@ anyhow.workspace = true
 audio-stretch = "=0.1.0"
 cpal.workspace = true
 ebur128 = "=0.1.10"
+nnnoiseless = { version = "=0.5.2", default-features = false }
 openlab-core.workspace = true
 openlab-dsp.workspace = true
 openlab-project.workspace = true

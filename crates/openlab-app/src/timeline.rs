@@ -29,6 +29,8 @@ pub enum Command {
     Import,
     CopyClips,
     PasteClip { track: Uuid, at: Frame },
+    Denoise(Uuid),
+    RenameTrack(Uuid),
     DuplicateTrack(Uuid),
 }
 
@@ -318,6 +320,9 @@ pub fn inspector(
             {
                 let asset = &session.assets[&clip.asset];
                 let length = clip.frames(asset);
+                if clip.denoised.is_some() {
+                    ui.label("Denoised");
+                }
                 if let Some(p) = clip.processed {
                     ui.label(
                         RichText::new(if p.bypass {
@@ -682,7 +687,10 @@ fn draw_grid(
                 )
             })
             .inner
-            .on_hover_text(format!("{} · {kind} · Drag to reorder", track.name));
+            .on_hover_text(format!(
+                "{} · {kind} · Double-click to rename · Drag to reorder",
+                track.name
+            ));
         let dragging = title.drag_started_by(egui::PointerButton::Primary);
         if !state.busy
             && (title.clicked()
@@ -697,12 +705,23 @@ fn draw_grid(
             state.clips.clear();
         }
         if !state.busy {
+            if title.double_clicked() {
+                command = Some(Command::RenameTrack(track.id));
+            }
             command = command
                 .or_else(|| track_menu(&title, track.id))
                 .or_else(|| track_menu(&header_select, track.id));
             if track.accepts_audio() {
-                command = command
-                    .or_else(|| clip_menu(&lane_select, 0, track.id, state.copied_clips, frame_of));
+                command = command.or_else(|| {
+                    clip_menu(
+                        &lane_select,
+                        0,
+                        track.id,
+                        state.copied_clips,
+                        None,
+                        frame_of,
+                    )
+                });
             }
         }
         if dragging && !state.busy {
@@ -870,6 +889,12 @@ fn draw_grid(
                         } else {
                             0
                         },
+                        Some((
+                            clip.id,
+                            !state.importing_blocked
+                                && track.accepts_audio()
+                                && clip.denoised.is_none(),
+                        )),
                         frame_of,
                     )
                 });
@@ -1210,10 +1235,16 @@ fn draw_grid(
 fn track_menu(response: &egui::Response, id: Uuid) -> Option<Command> {
     egui::Popup::context_menu(response)
         .show(|ui| {
-            ui.button("Duplicate track").clicked().then(|| {
-                ui.close();
-                Command::DuplicateTrack(id)
-            })
+            for (label, command) in [
+                ("Rename track", Command::RenameTrack(id)),
+                ("Duplicate track", Command::DuplicateTrack(id)),
+            ] {
+                if ui.button(label).clicked() {
+                    ui.close();
+                    return Some(command);
+                }
+            }
+            None
         })
         .and_then(|menu| menu.inner)
 }
@@ -1223,6 +1254,7 @@ fn clip_menu(
     copy_count: usize,
     track: Uuid,
     paste_count: usize,
+    denoise: Option<(Uuid, bool)>,
     frame_of: impl Fn(f32) -> Frame,
 ) -> Option<Command> {
     let anchor = response.id.with("paste_frame");
@@ -1261,6 +1293,14 @@ fn clip_menu(
             {
                 ui.close();
                 return Some(Command::PasteClip { track, at });
+            }
+            if let Some((id, available)) = denoise
+                && ui.add_enabled(available, egui::Button::new("Denoise"))
+                    .on_hover_text("Reduce background noise in this clip. Available for undenoised clips on unfrozen tracks when stopped.")
+                    .clicked()
+            {
+                ui.close();
+                return Some(Command::Denoise(id));
             }
             None
         })

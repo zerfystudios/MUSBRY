@@ -22,7 +22,7 @@ OpenLab pins a local copy of CPAL 0.18.1 for a scoped WASAPI change. Explicit pe
 
 | Dependency | Use |
 | --- | --- |
-| Serde 1.0.229, serde_json 1.0.154 | Versioned, validated, size-limited JSON manifests. [Serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json). |
+| Serde 1.0.230, serde_json 1.0.157 | Versioned, validated, size-limited JSON manifests. [Serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json). |
 | UUID 1.29.3 | Anonymous project, track, clip and owned asset IDs. [UUID](https://github.com/uuid-rs/uuid). |
 | tempfile 3.27.0 | Sync staged files on the target volume, replace manifests atomically and publish new WAVs without clobbering an existing file. [tempfile](https://github.com/Stebalien/tempfile). |
 | rfd 0.17.2 | Native Windows open and save dialogs with window ownership and no default backend features. MIT. [rfd](https://github.com/PolyMeilex/rfd). |
@@ -36,6 +36,8 @@ The monophonic pitch estimator is an original implementation of a normalized dif
 ## Vocal production additions
 
 OpenPitch uses audio-stretch 0.1.0 (MIT), NeoDSP's Rust port of Signalsmith Stretch 1.3.2 for exact-length phase-vocoder processing with optional formant compensation. OpenTune uses OpenLab’s pitch-synchronous overlap-add renderer. Retain the upstream attribution notice in binary packaging. Pitch detection uses the existing OpenLab implementation inspired by YIN. The factory chains are original parameter combinations built from OpenLab's stock DSP. DISTRHO MVerb from DPF Plugins v1.7 is an external QA module. The preview does not redistribute it. [audio-stretch](https://docs.rs/audio-stretch/0.1.0/audio_stretch/) · [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) · [DPF Plugins v1.7](https://github.com/DISTRHO/DPF-Plugins/releases/tag/v1.7)
+
+Clip Denoise uses pinned nnnoiseless 0.5.2 (BSD-3-Clause), a Rust port of Xiph's RNNoise with embedded weights. OpenLab disables the dependency's CLI, C API and training features. Workers use the existing RustFFT and band-limited sample-rate converter. The preview packaging script includes the crate's upstream notice. [nnnoiseless 0.5.2](https://docs.rs/crate/nnnoiseless/0.5.2) · [Xiph RNNoise](https://github.com/xiph/rnnoise)
 
 ## M2 and M3 additions
 

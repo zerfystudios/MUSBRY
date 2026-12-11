@@ -78,8 +78,8 @@ impl Session {
             .context("Copied source audio is unavailable")?;
         ensure!(
             source
-                .processed
-                .is_none_or(|render| self.assets.contains_key(&render.asset)),
+                .rendered_sources()
+                .all(|(id, _)| self.assets.contains_key(&id)),
             "Copied processed audio is unavailable"
         );
         ensure!(

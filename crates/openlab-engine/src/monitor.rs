@@ -874,6 +874,7 @@ mod tests {
                 mix: 0.5,
                 size: 0.5,
                 tone: 0.5,
+                pre_delay_ms: 0.,
             },
         };
         let (wet, spread, active) = measure(&[

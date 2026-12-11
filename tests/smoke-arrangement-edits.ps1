@@ -2,7 +2,8 @@ param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
     [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/arrangement-edits-' + [Guid]::NewGuid())),
     [switch]$TrackTools,
-    [switch]$ClipClipboard
+    [switch]$ClipClipboard,
+    [switch]$VocalEdits
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -118,6 +119,55 @@ try {
     $busY = [int]($ruler.Bottom + 188 * $scale)
     $origin = [Drawing.Point]::new($x, $leadY)
     $sameTime = [Drawing.Point]::new($x, $audioY)
+
+    if ($VocalEdits) {
+        $originalWav = Join-Path $project "Media/$($clip.asset).wav"
+        $originalHash = (Get-FileHash -LiteralPath $originalWav).Hash
+        Move-Pointer $origin -Secondary
+        Press 'Denoise'
+        $null = Wait-Node -Window OpenLab -Name 'Denoise applied'
+        $cleaned = Save-Manifest
+        $region = $cleaned.tracks[0].clips[0]
+        if ($region.id -ne $clip.id -or $region.asset -ne $clip.asset -or $region.start -ne $clip.start -or
+            !$region.denoised.asset -or $region.denoised.asset -eq $clip.asset -or
+            !(Test-Path -LiteralPath (Join-Path $project "Media/$($region.denoised.asset).wav")) -or
+            (Get-FileHash -LiteralPath $originalWav).Hash -ne $originalHash) {
+            throw 'Denoise did not preserve the original take and timeline position'
+        }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        if ((Save-Manifest).tracks[0].clips[0].denoised) { throw 'Undo did not restore the original source' }
+        Send-Shortcut '^+z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit redone'
+        if ((Save-Manifest).tracks[0].clips[0].denoised.asset -ne $region.denoised.asset) {
+            throw 'Redo did not restore the cleaned source'
+        }
+
+        $header = (Wait-Node -Window OpenLab -Name 'Audio 2').Current.BoundingRectangle
+        $namePoint = [Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2))
+        Move-Pointer $namePoint -Secondary
+        Press 'Rename track'
+        $null = Wait-Node -Window OpenLab -Name 'Track name' -TextEntry
+        Send-Shortcut '^a'
+        Send-Shortcut 'Vocal Doubles'
+        Send-Shortcut '{ENTER}'
+        $null = Wait-Node -Window OpenLab -Name 'Track renamed'
+        $renamed = Save-Manifest
+        if ($renamed.tracks[1].name -ne 'Vocal Doubles' -or $renamed.tracks[1].id -ne $destination) {
+            throw 'Renaming did not update the same track in the saved project'
+        }
+        $header = (Wait-Node -Window OpenLab -Name 'Vocal Doubles').Current.BoundingRectangle
+        Move-Pointer ([Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2)))
+        Send-Shortcut '{F2}'
+        $null = Wait-Node -Window OpenLab -Name 'Track name' -TextEntry
+        Send-Shortcut '^a'
+        Send-Shortcut 'Cancelled'
+        Send-Shortcut '{ESC}'
+        if ((Save-Manifest).tracks[1].name -ne 'Vocal Doubles') { throw 'Escape should cancel renaming' }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        if ((Save-Manifest).tracks[1].name -ne 'Audio 2') { throw 'Undo did not restore the track name' }
+    }
 
     if ($ClipClipboard) {
         Move-Pointer $origin

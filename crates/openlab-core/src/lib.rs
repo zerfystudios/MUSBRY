@@ -18,7 +18,7 @@ pub use clip_groups::{ClipBatch, ClipPlacement};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 pub const DEFAULT_BPM: u32 = 120;
 pub const NOTE_RELEASE_MS: u64 = 60;
 // Leave header room in a classic RIFF file containing two float32 channels.
@@ -159,6 +159,14 @@ pub struct Clip {
     pub take: Option<Take>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub processed: Option<ProcessedSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub denoised: Option<MediaSlice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MediaSlice {
+    pub asset: Uuid,
+    pub source_start: Frame,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -180,12 +188,24 @@ impl Clip {
             .unwrap_or_else(|| asset.frames.saturating_sub(self.source_start))
     }
 
+    pub fn dry_source(&self) -> (Uuid, Frame) {
+        self.denoised
+            .map_or((self.asset, self.source_start), |source| {
+                (source.asset, source.source_start)
+            })
+    }
+
     pub fn playback_source(&self) -> (Uuid, Frame) {
         self.processed
             .filter(|p| !p.bypass)
-            .map_or((self.asset, self.source_start), |p| {
-                (p.asset, p.source_start)
-            })
+            .map_or_else(|| self.dry_source(), |p| (p.asset, p.source_start))
+    }
+
+    fn rendered_sources(&self) -> impl Iterator<Item = (Uuid, Frame)> {
+        self.denoised
+            .map(|p| (p.asset, p.source_start))
+            .into_iter()
+            .chain(self.processed.map(|p| (p.asset, p.source_start)))
     }
 
     pub fn audible(&self) -> bool {
@@ -353,15 +373,12 @@ impl Session {
                     clip.fade_in <= frames && clip.fade_out <= frames,
                     "Clip fade exceeds its length"
                 );
-                if let Some(p) = clip.processed {
-                    let render = self
-                        .assets
-                        .get(&p.asset)
-                        .context("Missing processed audio")?;
+                for (asset, offset) in clip.rendered_sources() {
+                    let render = self.assets.get(&asset).context("Missing processed audio")?;
                     ensure!(
-                        p.asset != clip.asset
+                        asset != clip.asset
                             && frames <= render.frames
-                            && p.source_start <= render.frames - frames,
+                            && offset <= render.frames - frames,
                         "Processed audio range is invalid"
                     );
                 }
@@ -381,6 +398,8 @@ impl Session {
     pub fn upgrade(&mut self) -> Result<()> {
         if matches!(self.schema_version, 1..=7) {
             self.first_wav_import_done |= !self.assets.is_empty();
+        }
+        if matches!(self.schema_version, 1..=8) {
             self.schema_version = SCHEMA_VERSION;
         }
         self.validate()
@@ -507,6 +526,10 @@ impl Session {
                 p.source_start += left;
                 p
             }),
+            denoised: clip.denoised.map(|mut source| {
+                source.source_start += left;
+                source
+            }),
         };
         clip.length = Some(left);
         clip.fade_in = clip.fade_in.min(left);
@@ -532,6 +555,9 @@ impl Session {
             clip.source_start += offset;
             if let Some(p) = &mut clip.processed {
                 p.source_start += offset;
+            }
+            if let Some(source) = &mut clip.denoised {
+                source.source_start += offset;
             }
             clip.start = at;
             before - offset
@@ -626,6 +652,18 @@ impl Session {
         Ok(self.paste_track(track, Some(id)))
     }
 
+    pub fn rename_track(&mut self, id: Uuid, name: &str) -> Result<()> {
+        let name = name.trim();
+        valid_name(name)?;
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|track| track.id == id)
+            .context("Track is missing")?;
+        track.name = name.to_owned();
+        Ok(())
+    }
+
     /// Paste an independent region that shares the project's immutable audio.
     pub fn paste_clip(&mut self, source: &Clip, destination: Uuid, start: Frame) -> Result<Uuid> {
         let row = self.audio_slot(destination)?;
@@ -685,6 +723,7 @@ impl Session {
                 && clip.fade_in == source.fade_in
                 && clip.fade_out == source.fade_out
                 && clip.processed == source.processed
+                && clip.denoised == source.denoised
             {
                 filled[slot] = true;
             } else {
@@ -792,6 +831,7 @@ impl Session {
             fade_out: 0,
             take: None,
             processed: None,
+            denoised: None,
         };
         let clip_id = clip.id;
         match track {

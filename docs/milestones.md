@@ -41,6 +41,7 @@
 - [x] Copy and paste tracks within a project, reorder track headers, and paint frame-aligned clip repeats as undoable edits.
 - [x] Copy and paste audio clips with keyboard shortcuts and context menus. Duplicate tracks from their headers.
 - [x] Select multiple audio clips across tracks, move or paste them with their relative timing and lanes intact, and delete the selection with one-step undo.
+- [x] Name and rename tracks from their headers with keyboard shortcuts and undo.
 - [x] Add alternate takes, track mute/solo/pan, nested bus outputs, interpolated gain automation and pre-fader freeze/unfreeze.
 - [x] Add frame-based notes, Standard MIDI File import and export, and rendered MIDI.
 - [x] Estimate project BPM and key on first WAV import. Save both settings and use them in the transport, editing grids, MIDI export and OpenTune.
@@ -73,6 +74,9 @@
 - [x] Add OpenTune contour tracking with pitch-synchronous synthesis, independent retune speed, and a 100% Hard snap setting.
 - [x] Add real-time OpenTune headphone monitoring, with pre-record audition, immediate correction changes, dry takes, live monitor level and optional backing playback.
 - [x] Monitor the vocal track’s enabled stock effects after OpenTune, with a headphone-only rack bypass and independent stereo processing.
+- [x] Denoise individual vocal clips locally and keep the original, pitch or plugin render, and timeline edits aligned.
+- [x] Add parallel compression, de-esser range and split-band controls, gate hold and attenuation range, and reverb pre-delay to the stock vocal rack.
+- [ ] Run a broader listening evaluation on sung vocals with overlapping instruments, environmental noise, and room reflections.
 - [x] Estimate major or natural minor key from a monophonic vocal analysis and select it when the phrase gives enough evidence.
 - [ ] Validate physical round-trip monitoring latency and expand live vocal routing. Complete OpenPitch timing and pitch contour editing, harmony, voice processing and cleanup, licensed library and search, migration wizard and authorized mappings, chord diagrams, theme import/export, layouts and shortcut customization.
 

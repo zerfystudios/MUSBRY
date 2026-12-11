@@ -1,6 +1,6 @@
 use crate::{
     melody::scan_pitch_at,
-    pitch::{MAX_SECONDS, Scale, copy_range, pitch_source, write_pitch_asset},
+    pitch::{MAX_SECONDS, Scale, copy_range, pitch_source, write_rendered_asset},
 };
 use anyhow::{Result, ensure};
 use openlab_core::Frame;
@@ -37,7 +37,7 @@ pub fn render_tune(
     let channels = input.info().channels;
     let mut dry = [[0.; 2]; 4096];
     if settings.amount == 0. {
-        return write_pitch_asset(path, rate, channels, |output| {
+        return write_rendered_asset(path, rate, channels, |output| {
             copy_range(
                 &mut input,
                 output,
@@ -56,7 +56,7 @@ pub fn render_tune(
     let sections = voiced_sections(&readings, clip.frames, rate, settings);
     ensure!(!sections.is_empty(), "No voiced audio found to tune");
     let mut samples = Samples::new(clip, rate)?;
-    write_pitch_asset(path, rate, channels, |output| {
+    write_rendered_asset(path, rate, channels, |output| {
         let mut cursor = 0;
         let mut mix = vec![Blend::default(); dry.len()];
         for section in sections {

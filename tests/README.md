@@ -30,6 +30,8 @@ Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-ar
 
 Pass `-ClipClipboard` to verify playhead paste with Ctrl+C and Ctrl+V, exact placement through the right-click lane menu, and **Duplicate track** on the left-hand header. It also exercises Ctrl-click selection, cross-lane clip groups, spacing after a drag or paste, and deleting a selected group with one-step undo.
 
+Pass `-VocalEdits` to exercise the clip **Denoise** command, original WAV preservation, undo and redo, track renaming by context menu and F2, and cancelling a rename. The engine denoise tests cover noise reduction, voice alignment, stereo isolation, cancellation, layered source selection, and saved project reopening. The DSP tests measure the new vocal controls and the preset tests verify legacy settings.
+
 ## Live transport
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-live.ps1` on Windows with default input and output devices. Pass `-ProjectRate 44100 -SourceRate 32000` to exercise mismatched-rate import and device I/O. The test checks a ruler click and drag during playback, gain and FX edits, track creation, simultaneous microphone capture with backing, and per-take mute and unmute from the arrangement and console. It records a short local microphone fixture in its artifacts directory. With headphones connected, pass `-OpenTune` to also verify preview before recording, live correction changes, independent backing playback, and enabling the return during a dry take on an empty arrangement. The Rust monitor tests measure DSP delay and pitching with simulated device callbacks.

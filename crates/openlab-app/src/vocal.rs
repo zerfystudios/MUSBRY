@@ -10,7 +10,24 @@ const NOTES: [&str; 12] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct ClipKey(pub Uuid, pub Frame, pub Frame);
+pub struct ClipKey {
+    id: Uuid,
+    asset: Uuid,
+    offset: Frame,
+    frames: Frame,
+}
+
+impl ClipKey {
+    pub fn new(clip: &openlab_core::Clip, frames: Frame) -> Self {
+        let (asset, offset) = clip.dry_source();
+        Self {
+            id: clip.id,
+            asset,
+            offset,
+            frames,
+        }
+    }
+}
 
 fn project_scale(key: MusicalKey) -> (u8, Scale) {
     (
@@ -131,7 +148,7 @@ impl Vocal {
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
-        clip: Option<(ClipKey, Option<bool>)>,
+        clip: Option<(ClipKey, Option<bool>, bool)>,
         busy: bool,
         monitoring: bool,
         project_key: Option<MusicalKey>,
@@ -143,7 +160,7 @@ impl Vocal {
             (self.root, self.scale) = project_scale(key);
             self.key_selected = true;
         }
-        let current = clip.is_some_and(|(id, _)| self.clip == Some(id));
+        let current = clip.is_some_and(|(id, _, _)| self.clip == Some(id));
         let mut command = None;
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.manual, false, "OpenTune");
@@ -154,12 +171,14 @@ impl Vocal {
             {
                 command = Some(Command::Analyze);
             }
-            if let Some((_, Some(bypass))) = clip
+            if let Some((_, Some(bypass), denoised)) = clip
                 && ui
                     .add_enabled(
                         !busy,
                         egui::Button::new(if bypass {
                             "Hear processed"
+                        } else if denoised {
+                            "Hear denoised take"
                         } else {
                             "Hear original"
                         }),
@@ -205,9 +224,9 @@ impl Vocal {
             return command;
         }
         if self.manual
-            && let Some((id, _)) = clip
+            && let Some((id, _, _)) = clip
         {
-            self.grid(ui, id.2, busy);
+            self.grid(ui, id.frames, busy);
             let r = self.regions[self.selected];
             ui.horizontal(|ui| {
                 let key = r.midi.round() as usize;

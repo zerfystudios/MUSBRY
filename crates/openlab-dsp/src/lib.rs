@@ -4,7 +4,7 @@ mod presets;
 mod resample;
 pub use resample::{Resampler, resampled_frames};
 mod vocal;
-pub use presets::{FACTORY_CHAINS, LAROI_PRESET};
+pub use presets::{FACTORY_CHAINS, LAROI_PRESET, VOCAL_STOCK};
 use vocal::VocalProcessor;
 pub use vocal::{GRAPHIC_BANDS, VocalFx};
 

@@ -4,6 +4,64 @@ use crate::VocalFx;
 
 pub const LAROI_PRESET: &[Effect] = &vocal_chain(0.12, 0.12);
 const MIDWXST_PRESET: &[Effect] = &vocal_chain(0.31, 0.21);
+pub const VOCAL_STOCK: &[Effect] = &[
+    Vocal {
+        processor: VocalFx::KneeComp {
+            threshold: -18.,
+            ratio: 3.,
+            attack_ms: 15.,
+            release_ms: 100.,
+            knee: 6.,
+            makeup_db: 0.,
+            mix: 1.,
+        },
+    },
+    Vocal {
+        processor: VocalFx::Gate {
+            threshold: -45.,
+            attack_ms: 4.,
+            release_ms: 150.,
+            hold_ms: 50.,
+            range_db: 22.,
+        },
+    },
+    Vocal {
+        processor: VocalFx::DeEsser {
+            threshold: -29.,
+            hz: 6400.,
+            split_band: true,
+            range_db: 9.,
+        },
+    },
+    Vocal {
+        processor: VocalFx::ToneEq {
+            low: 0.,
+            mid: 0.,
+            high: 0.,
+            mid_hz: 1200.,
+        },
+    },
+    Vocal {
+        processor: VocalFx::FilterDelay {
+            ms: 180.,
+            feedback: 0.18,
+            high_pass: 180.,
+            low_pass: 6200.,
+            dry: 1.,
+            wet: 0.12,
+            level: 0.,
+        },
+    },
+    LAROI_PRESET[5],
+    Vocal {
+        processor: VocalFx::Room {
+            mix: 0.12,
+            size: 0.25,
+            tone: 0.32,
+            pre_delay_ms: 22.,
+        },
+    },
+];
 
 const fn vocal_chain(reverb_mix: f32, reverb_size: f32) -> [Effect; 7] {
     [
@@ -14,6 +72,8 @@ const fn vocal_chain(reverb_mix: f32, reverb_size: f32) -> [Effect; 7] {
                 attack_ms: 22.,
                 release_ms: 90.,
                 knee: 6.,
+                makeup_db: 0.,
+                mix: 1.,
             },
         },
         Vocal {
@@ -21,12 +81,16 @@ const fn vocal_chain(reverb_mix: f32, reverb_size: f32) -> [Effect; 7] {
                 threshold: -30.2,
                 attack_ms: 5.,
                 release_ms: 200.,
+                hold_ms: 0.,
+                range_db: 72.0412,
             },
         },
         Vocal {
             processor: VocalFx::DeEsser {
                 threshold: -20.4,
                 hz: 13982.,
+                split_band: false,
+                range_db: 18.,
             },
         },
         Vocal {
@@ -59,6 +123,7 @@ const fn vocal_chain(reverb_mix: f32, reverb_size: f32) -> [Effect; 7] {
                 mix: reverb_mix,
                 size: reverb_size,
                 tone: 0.10,
+                pre_delay_ms: 0.,
             },
         },
     ]

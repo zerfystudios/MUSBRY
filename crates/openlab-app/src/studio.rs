@@ -40,6 +40,7 @@ pub struct Studio {
     recovered: Vec<Uuid>,
     cursor: Frame,
     selected_track: Option<Uuid>,
+    rename: Option<TrackName>,
     clips: timeline::ClipSelection,
     zoom: f32,
     bars: bool,
@@ -101,6 +102,83 @@ struct Take {
     name: String,
 }
 
+struct TrackName {
+    track: Uuid,
+    draft: String,
+    focus: bool,
+}
+
+impl TrackName {
+    fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let modal = egui::Modal::new(egui::Id::new("rename-track")).show(ctx, |ui| {
+            ui.set_min_width(320.);
+            ui.heading("Rename track");
+            let label = ui.label("Track name");
+            let field = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.draft)
+                        .desired_width(320.)
+                        .char_limit(160),
+                )
+                .labelled_by(label.id);
+            if self.focus {
+                self.focus = false;
+                field.request_focus();
+                if let Some(mut state) = egui::TextEdit::load_state(ctx, field.id) {
+                    let end = egui::text::CCursor::new(self.draft.chars().count());
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::two(
+                            egui::text::CCursor::default(),
+                            end,
+                        )));
+                    state.store(ctx, field.id);
+                }
+            }
+            let valid = !self.draft.trim().is_empty() && !self.draft.chars().any(char::is_control);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(valid, egui::Button::new("Rename")).clicked()
+                    || (valid
+                        && field.lost_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+                {
+                    Some(true)
+                } else {
+                    ui.button("Cancel").clicked().then_some(false)
+                }
+            })
+            .inner
+        });
+        modal
+            .inner
+            .or_else(|| modal.should_close().then_some(false))
+    }
+}
+
+struct DenoiseRender {
+    clip: Uuid,
+    dry: openlab_project::AssetTarget,
+    processed: Option<openlab_project::AssetTarget>,
+    cancel: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct UnattachedRenders(Vec<PathBuf>);
+
+impl UnattachedRenders {
+    fn attach(mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for UnattachedRenders {
+    fn drop(&mut self) {
+        for file in &self.0 {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
 struct DrumImport {
     track: Uuid,
     replace: Option<u8>,
@@ -131,6 +209,7 @@ enum Job {
         openlab_project::AssetTarget,
         String,
     ),
+    Denoise(JoinHandle<Result<UnattachedRenders>>, DenoiseRender),
     PluginScan(JoinHandle<Result<String>>, PathBuf),
     Melody(JoinHandle<Result<Vec<openlab_core::Note>>>, Arc<AtomicBool>),
     Audition(Operation),
@@ -156,6 +235,7 @@ impl Job {
             Self::Analysis(job, _, _) => job.is_finished(),
             Self::PitchScan(job, _) => job.is_finished(),
             Self::Processed(job, ..) => job.is_finished(),
+            Self::Denoise(job, _) => job.is_finished(),
             Self::PluginScan(job, _) => job.is_finished(),
             Self::Melody(job, _) => job.is_finished(),
             Self::MidiImport(job) => job.is_finished(),
@@ -170,6 +250,8 @@ enum Action {
     Plugin(crate::plugins::Request),
     Melody,
     CancelMelody,
+    Denoise(Uuid),
+    CancelDenoise,
     New,
     Starter,
     Recent(PathBuf),
@@ -184,6 +266,8 @@ enum Action {
     Import,
     Export,
     AddTrack(TrackKind),
+    BeginRename(Uuid),
+    FinishRename,
     ProjectKey(Option<MusicalKey>),
     DeleteTrack(Uuid),
     DeleteClips,
@@ -215,6 +299,7 @@ impl Studio {
             recovered: Vec::new(),
             cursor: 0,
             selected_track: None,
+            rename: None,
             clips: timeline::ClipSelection::default(),
             zoom: 48.0,
             bars: true,
@@ -256,6 +341,7 @@ impl Studio {
     fn set_project(&mut self, project: Project, message: &str) -> Result<()> {
         self.recovered = project.recovery_takes()?;
         self.selected_track = project.session().tracks.first().map(|t| t.id);
+        self.rename = None;
         crate::preferences::remember(&mut self.recent, &project.root().join("Project.openlab"));
         self.project = Some(project);
         self.drum_preview = None;
@@ -332,6 +418,12 @@ impl Studio {
             }
             return Ok(());
         }
+        if matches!(action, Action::CancelDenoise) {
+            if let Some(Job::Denoise(_, render)) = &self.job {
+                render.cancel.store(true, Ordering::Relaxed);
+            }
+            return Ok(());
+        }
         let permitted = match &self.job {
             None => true,
             Some(Job::Play(_)) => matches!(
@@ -340,6 +432,8 @@ impl Studio {
                     | Action::Undo
                     | Action::Redo
                     | Action::AddTrack(_)
+                    | Action::BeginRename(_)
+                    | Action::FinishRename
                     | Action::ProjectKey(_)
                     | Action::DeleteTrack(_)
                     | Action::DeleteClips
@@ -433,7 +527,7 @@ impl Studio {
                     })?;
                 } else {
                     let source = project.source_clip(id)?;
-                    let key = crate::vocal::ClipKey(id, source.source_start, source.frames);
+                    let key = crate::vocal::ClipKey::new(project.audio_clip(id)?, source.frames);
                     let rate = project.session().sample_rate;
                     let worker = thread::Builder::new().name("openlab-pitch".into());
                     match which {
@@ -496,6 +590,38 @@ impl Studio {
                         Command::Bypass => unreachable!(),
                     }
                 }
+            }
+            Action::Denoise(id) => {
+                let project = self.project.as_ref().context("Project is closed")?;
+                let (dry_source, processed_source) = project.denoise_sources(id)?;
+                let render = DenoiseRender {
+                    clip: id,
+                    dry: project.next_asset()?,
+                    processed: processed_source
+                        .as_ref()
+                        .map(|_| project.next_asset())
+                        .transpose()?,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                };
+                let dry = render.dry.path.clone();
+                let processed = render.processed.as_ref().map(|target| target.path.clone());
+                let rate = project.session().sample_rate;
+                let cancel = Arc::clone(&render.cancel);
+                let worker = thread::Builder::new()
+                    .name("openlab-denoise".into())
+                    .spawn(move || {
+                        let cancelled = || cancel.load(Ordering::Relaxed);
+                        let mut files = UnattachedRenders::default();
+                        openlab_engine::render_denoise(&dry_source, rate, &dry, cancelled)?;
+                        files.0.push(dry);
+                        if let Some((source, path)) = processed_source.zip(processed) {
+                            openlab_engine::render_denoise(&source, rate, &path, cancelled)?;
+                            files.0.push(path);
+                        }
+                        Ok(files)
+                    })?;
+                self.job = Some(Job::Denoise(worker, render));
+                self.set_status("Denoising clip");
             }
             Action::Plugin(which) => {
                 use crate::plugins::Request;
@@ -626,7 +752,7 @@ impl Studio {
                 ));
                 self.set_status("Extracting monophonic melody");
             }
-            Action::CancelMelody => {}
+            Action::CancelMelody | Action::CancelDenoise => {}
             Action::Sheet => {
                 let project = self.project.as_ref().context("Project is closed")?;
                 if let Some(path) = FileDialog::new()
@@ -849,6 +975,31 @@ impl Studio {
                 self.clips.clear();
                 self.drag = None;
                 self.set_status("Track duplicated");
+            }
+            Action::BeginRename(id) => {
+                let track = self
+                    .project
+                    .as_ref()
+                    .context("Project is closed")?
+                    .session()
+                    .tracks
+                    .iter()
+                    .find(|track| track.id == id)
+                    .context("Track is missing")?;
+                self.rename = Some(TrackName {
+                    track: id,
+                    draft: track.name.clone(),
+                    focus: true,
+                });
+            }
+            Action::FinishRename => {
+                let name = self.rename.as_ref().context("Choose a track to rename")?;
+                self.project
+                    .as_mut()
+                    .context("Project is closed")?
+                    .edit(|song| song.rename_track(name.track, &name.draft))?;
+                self.rename = None;
+                self.set_status("Track renamed");
             }
             Action::ReorderTrack(id, slot) => {
                 let project = self.project.as_mut().context("Project is closed")?;
@@ -1234,6 +1385,26 @@ impl Studio {
                     .attach_processed(id, target.id, name.clone())?;
                 self.set_status(format!("{name} rendered to clip"));
             }
+            Job::Denoise(job, render) => {
+                let result = job
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Denoise worker stopped"))?;
+                if render.cancel.load(Ordering::Relaxed) {
+                    self.set_status("Denoise cancelled");
+                } else {
+                    let files = result?;
+                    self.project
+                        .as_mut()
+                        .context("Project closed")?
+                        .attach_denoised(
+                            render.clip,
+                            render.dry.id,
+                            render.processed.as_ref().map(|target| target.id),
+                        )?;
+                    files.attach();
+                    self.set_status("Denoise applied");
+                }
+            }
             Job::PluginScan(job, path) => {
                 let details = job
                     .join()
@@ -1578,7 +1749,7 @@ impl eframe::App for Studio {
         let cursor = self.transport_frame();
         let mut seek_to = cursor;
         let mut action = None;
-        let settings_open = self.audio_panel.is_some();
+        let settings_open = self.audio_panel.is_some() || self.rename.is_some();
         if !settings_open
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S))
             && self.project.is_some()
@@ -1608,6 +1779,11 @@ impl eframe::App for Studio {
                 } else {
                     Action::DeleteClips
                 });
+            } else if matches!(self.page, Page::Arrange | Page::Console)
+                && let Some(track) = self.selected_track
+                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F2))
+            {
+                action = Some(Action::BeginRename(track));
             }
         }
         if !settings_open
@@ -1910,6 +2086,10 @@ impl eframe::App for Studio {
                             ui.menu_button("Track", |ui| {
                                 let tracks = &project.session().tracks;
                                 if let Some((index, track)) = tracks.iter().enumerate().find(|(_, track)| Some(track.id) == self.selected_track) {
+                                    if ui.button("Rename track").clicked() {
+                                        action = Some(Action::BeginRename(track.id));
+                                        ui.close();
+                                    }
                                     if ui.button("Copy track").clicked() {
                                         action = Some(Action::CopyTrack(track.id));
                                         ui.close();
@@ -2113,6 +2293,11 @@ impl eframe::App for Studio {
                     {
                         action = Some(Action::CancelMelody);
                     }
+                    if matches!(self.job, Some(Job::Denoise(..)))
+                        && ui.button("Cancel denoise").clicked()
+                    {
+                        action = Some(Action::CancelDenoise);
+                    }
                     if !self.recovered.is_empty()
                         && ui
                             .add_enabled(
@@ -2189,12 +2374,12 @@ impl eframe::App for Studio {
                         .find(|c| Some(c.id) == self.clips.primary())
                         .map(|c| {
                             (
-                                crate::vocal::ClipKey(
-                                    c.id,
-                                    c.source_start,
+                                crate::vocal::ClipKey::new(
+                                    c,
                                     c.frames(&project.session().assets[&c.asset]),
                                 ),
                                 c.processed.map(|p| p.bypass),
+                                c.denoised.is_some(),
                             )
                         });
                     ui.separator();
@@ -2340,6 +2525,10 @@ impl eframe::App for Studio {
                                         timeline::Command::DuplicateTrack(id) => {
                                             Action::DuplicateTrack(id)
                                         }
+                                        timeline::Command::Denoise(id) => Action::Denoise(id),
+                                        timeline::Command::RenameTrack(id) => {
+                                            Action::BeginRename(id)
+                                        }
                                     })
                                 }
                                 Ok(None) => {}
@@ -2401,6 +2590,15 @@ impl eframe::App for Studio {
             })
         {
             self.fail(error);
+        }
+        if let Some(rename) = &mut self.rename
+            && let Some(submit) = rename.show(ctx)
+        {
+            if submit {
+                action = Some(Action::FinishRename);
+            } else {
+                self.rename = None;
+            }
         }
         if let Some(action) = action
             && let Err(error) = self.execute(action, frame, ctx)
