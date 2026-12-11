@@ -65,11 +65,12 @@
 ## M4 — Songwriting, customization and migration
 
 - [x] Save timestamped sections with chords and lyrics, navigate with the transport, recover and undo edits, and export UTF-8 song sheets.
-- [x] Ship six selectable local palettes and reopen recent local projects.
+- [x] Ship nine selectable local palettes, including FruityLab, ProLab and Logistical, and reopen recent local projects.
 - [x] Save and reload bounded, versioned stock rack presets with ordered processor identities, typed physical parameters and bypass.
 - [x] Add offline OpenTune scale correction and OpenPitch note editing, formant compensation, and dry/processed switching to a saved clip.
 - [x] Add OpenTune contour tracking with pitch-synchronous synthesis, independent retune speed, and a 100% Hard snap setting.
 - [x] Add real-time OpenTune headphone monitoring, with pre-record audition, immediate correction changes, dry takes, live monitor level and optional backing playback.
+- [x] Monitor the vocal track’s enabled stock effects after OpenTune, with a headphone-only rack bypass and independent stereo processing.
 - [x] Estimate major or natural minor key from a monophonic vocal analysis and select it when the phrase gives enough evidence.
 - [ ] Validate physical round-trip monitoring latency and expand live vocal routing. Complete OpenPitch timing and pitch contour editing, harmony, voice processing and cleanup, licensed library and search, migration wizard and authorized mappings, chord diagrams, theme import/export, layouts and shortcut customization.
 

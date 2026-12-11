@@ -1,3 +1,5 @@
+mod rack;
+
 use crate::{
     AudioRouting, Input, Operation, Report, STALL, Scale, StreamStats, TuneSettings, WORKER_POLL,
     capture,
@@ -7,9 +9,10 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
+use openlab_dsp::Insert;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{
         AtomicBool, AtomicU32,
         Ordering::{AcqRel, Acquire, Relaxed, Release},
@@ -98,6 +101,8 @@ fn monitor_device_periods() -> Result<()> {
 }
 
 pub(super) struct MonitorControl {
+    rack: Arc<Mutex<Vec<Insert>>>,
+    active_inserts: AtomicU32,
     rate: AtomicU32,
     input_block: AtomicU32,
     input_period: AtomicU32,
@@ -113,6 +118,14 @@ pub(super) struct MonitorControl {
 }
 
 impl MonitorControl {
+    pub fn set_rack(&self, inserts: &[Insert]) {
+        let mut current = self.rack.lock().unwrap();
+        if current.as_slice() != inserts {
+            current.clear();
+            current.extend_from_slice(inserts);
+        }
+    }
+
     pub fn set_input_period(&self, stream: &cpal::Stream) {
         self.input_period
             .store(stream.buffer_size().unwrap_or(0), Relaxed);
@@ -170,6 +183,7 @@ impl MonitorControl {
             output_period: self.output_period.load(Relaxed),
             input_rate: self.rate.load(Relaxed),
             output_rate: self.output_rate.load(Relaxed),
+            active_inserts: self.active_inserts.load(Relaxed),
         }
     }
 }
@@ -182,6 +196,24 @@ pub struct MonitorStatus {
     pub output_period: u32,
     pub input_rate: u32,
     pub output_rate: u32,
+    pub active_inserts: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct MonitorSettings<'a> {
+    pub tuning: TuneSettings,
+    pub gain: f32,
+    pub inserts: &'a [Insert],
+}
+
+impl MonitorSettings<'_> {
+    pub fn new(tuning: TuneSettings, gain: f32) -> Self {
+        Self {
+            tuning,
+            gain,
+            inserts: &[],
+        }
+    }
 }
 
 /// A microphone return that can run before a take. It opens audio streams without a file writer.
@@ -192,7 +224,11 @@ pub struct InputMonitor {
 
 impl AudioRouting {
     pub fn monitor_input(&self, tuning: TuneSettings, gain: f32) -> Result<InputMonitor> {
-        let (send, receive) = channel(tuning, gain);
+        self.monitor_with_rack(MonitorSettings::new(tuning, gain))
+    }
+
+    pub fn monitor_with_rack(&self, settings: MonitorSettings<'_>) -> Result<InputMonitor> {
+        let (send, receive) = channel(settings);
         let control = Arc::clone(&send.control);
         let routing = self.clone();
         let operation =
@@ -209,6 +245,10 @@ impl InputMonitor {
     pub fn update(&self, tuning: TuneSettings, gain: f32) {
         self.control.set_tuning(tuning);
         self.control.set_gain(gain);
+    }
+
+    pub fn update_rack(&self, inserts: &[Insert]) {
+        self.control.set_rack(inserts);
     }
 
     pub fn status(&self) -> MonitorStatus {
@@ -246,12 +286,13 @@ fn preview(
     )?;
     let control = Arc::clone(&receive.control);
     let config = stream_config(&output_spec, routing.output_buffer);
+    let (monitor, mut rack_worker) = receive.at_rate(config.sample_rate)?;
     let output_stream = open_output(
         &output,
         config,
         output_spec.sample_format(),
         PreviewFeed {
-            monitor: receive.at_rate(output_spec.sample_rate()),
+            monitor,
             stats: Arc::clone(&stats),
         },
     )?;
@@ -264,6 +305,7 @@ fn preview(
     let mut last_activity = Instant::now();
     let mut last_frames = (0, 0);
     while !stop.load(Relaxed) {
+        rack_worker.refresh()?;
         ensure!(
             !input_stats.failed.load(Relaxed),
             "Monitor input stream failed"
@@ -311,7 +353,7 @@ impl OutputSource for PreviewFeed {
         self.monitor.begin(frames);
         let mut levels = [0.; 2];
         for frame in data.chunks_exact_mut(channels) {
-            write_frame(frame, [self.monitor.next(); 2], &mut levels);
+            write_frame(frame, self.monitor.next(), &mut levels);
         }
         self.monitor.finish();
         self.stats.frames.fetch_add(frames as u64, Relaxed);
@@ -346,11 +388,13 @@ pub(super) struct MonitorReceive {
     pub control: Arc<MonitorControl>,
 }
 
-pub(super) fn channel(tuning: TuneSettings, gain: f32) -> (MonitorSend, MonitorReceive) {
+pub(super) fn channel(settings: MonitorSettings<'_>) -> (MonitorSend, MonitorReceive) {
     // Room for an unusually large hardware callback. The reader discards stale
     // samples instead of allowing this capacity to become monitoring latency.
     let (send, receive) = RingBuffer::new(16_384);
     let control = Arc::new(MonitorControl {
+        rack: Arc::new(Mutex::new(settings.inserts.to_vec())),
+        active_inserts: AtomicU32::new(0),
         rate: AtomicU32::new(0),
         input_block: AtomicU32::new(0),
         input_period: AtomicU32::new(0),
@@ -364,8 +408,8 @@ pub(super) fn channel(tuning: TuneSettings, gain: f32) -> (MonitorSend, MonitorR
         ready: AtomicBool::new(false),
         overrun: AtomicBool::new(false),
     });
-    control.set_gain(gain);
-    control.set_tuning(tuning);
+    control.set_gain(settings.gain);
+    control.set_tuning(settings.tuning);
     (
         MonitorSend {
             queue: send,
@@ -379,27 +423,33 @@ pub(super) fn channel(tuning: TuneSettings, gain: f32) -> (MonitorSend, MonitorR
 }
 
 impl MonitorReceive {
-    pub fn at_rate(self, rate: u32) -> MonitorFeed {
+    pub fn at_rate(self, rate: u32) -> Result<(MonitorFeed, rack::RackWorker)> {
         let tune = LiveTune::new(rate, self.control.tuning());
-        MonitorFeed {
-            source: self,
-            tune,
-            output_rate: f64::from(rate),
-            step: 1.,
-            phase: 1.,
-            previous: 0.,
-            current: 0.,
-            gain: 0.,
-            target_gain: 0.,
-            primed: false,
-            was_audible: false,
-        }
+        let (rack, worker) = rack::prepare(Arc::clone(&self.control.rack), rate)?;
+        Ok((
+            MonitorFeed {
+                source: self,
+                tune,
+                rack,
+                output_rate: f64::from(rate),
+                step: 1.,
+                phase: 1.,
+                previous: 0.,
+                current: 0.,
+                gain: 0.,
+                target_gain: 0.,
+                primed: false,
+                was_audible: false,
+            },
+            worker,
+        ))
     }
 }
 
 pub(super) struct MonitorFeed {
     source: MonitorReceive,
     tune: LiveTune,
+    rack: rack::RackFeed,
     output_rate: f64,
     step: f64,
     phase: f64,
@@ -413,6 +463,7 @@ pub(super) struct MonitorFeed {
 
 impl MonitorFeed {
     pub fn begin(&mut self, frames: usize) {
+        self.rack.begin();
         let control = &self.source.control;
         self.target_gain = f32::from_bits(control.gain.load(Relaxed));
         self.tune.settings = control.tuning();
@@ -448,7 +499,7 @@ impl MonitorFeed {
         self.primed |= available >= needed;
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> [f32; 2] {
         let mut mic = 0.;
         if self.primed {
             while self.phase >= 1. {
@@ -472,19 +523,24 @@ impl MonitorFeed {
         }
         // Ramp the monitor level over a few milliseconds, including toggling it off.
         self.gain += (self.target_gain - self.gain) * self.tune.gain_rate;
-        if self.target_gain > 0. || self.gain >= 1e-5 {
+        let tuned = if self.target_gain > 0. || self.gain >= 1e-5 {
             self.was_audible = true;
-            self.tune.push(mic) * self.gain
+            self.tune.push(mic)
         } else {
             if self.was_audible {
                 self.tune.clear();
                 self.was_audible = false;
             }
             0.
-        }
+        };
+        self.rack.process(tuned, self.gain)
     }
 
     pub fn finish(&self) {
+        self.source
+            .control
+            .active_inserts
+            .store(self.rack.active_count(), Relaxed);
         if self.primed {
             self.source
                 .control
@@ -740,11 +796,11 @@ mod tests {
     #[test]
     fn active_monitor_uses_the_new_correction_amount_without_restarting() {
         let settings = settings(9, Scale::Minor);
-        let (mut send, receive) = channel(settings, 0.5);
+        let (mut send, receive) = channel(MonitorSettings::new(settings, 0.5));
         let rate = 48_000;
         send.begin(rate);
         send.block(480);
-        let mut feed = receive.at_rate(rate);
+        let (mut feed, _rack_worker) = receive.at_rate(rate).unwrap();
         let mut frame = 0;
         for amount in [0., 0.5, 1., 0.25] {
             send.control.set_tuning(TuneSettings { amount, ..settings });
@@ -756,7 +812,7 @@ mod tests {
                     frame += 1;
                 }
                 feed.begin(480);
-                rendered.extend((0..480).map(|_| feed.next()));
+                rendered.extend((0..480).map(|_| feed.next()[0]));
                 feed.finish();
             }
             let expected = 429. * (440_f64 / 429.).powf(f64::from(amount));
@@ -771,11 +827,85 @@ mod tests {
     }
 
     #[test]
+    fn live_track_rack_filters_and_spreads_the_microphone_and_can_be_bypassed() {
+        use openlab_dsp::{Effect, VocalFx};
+
+        let rate = 48_000;
+        let (mut send, receive) = channel(MonitorSettings::new(
+            TuneSettings {
+                amount: 0.,
+                ..settings(0, Scale::Chromatic)
+            },
+            0.5,
+        ));
+        send.begin(rate);
+        send.block(480);
+        let (mut feed, mut worker) = receive.at_rate(rate).unwrap();
+        let mut frame = 0_u32;
+        let mut measure = |inserts: &[Insert]| {
+            send.control.set_rack(inserts);
+            worker.refresh().unwrap();
+            let mut energy = 0.;
+            let mut stereo = 0.;
+            for block in 0..50 {
+                for _ in 0..480 {
+                    let t = f64::from(frame) / f64::from(rate);
+                    let sample = (0.5 * (TAU * 520. * t).sin()) as f32;
+                    send.push(sample);
+                    frame += 1;
+                }
+                feed.begin(480);
+                for _ in 0..480 {
+                    let [left, right] = feed.next();
+                    if block >= 20 {
+                        energy += f64::from(left).powi(2);
+                        stereo += f64::from(left - right).powi(2);
+                    }
+                }
+                feed.finish();
+            }
+            (energy, stereo, send.control.status().active_inserts)
+        };
+        let (dry, spread, active) = measure(&[]);
+        assert!(dry > 100. && spread == 0. && active == 0);
+        let filter = Effect::LowPass { hz: 240., q: 0.707 };
+        let room = Effect::Vocal {
+            processor: VocalFx::Room {
+                mix: 0.5,
+                size: 0.5,
+                tone: 0.5,
+            },
+        };
+        let (wet, spread, active) = measure(&[
+            Insert {
+                enabled: true,
+                settings: filter,
+            },
+            Insert {
+                enabled: true,
+                settings: room,
+            },
+        ]);
+        assert!(wet < dry * 0.25 && spread > 0.001 && active == 2);
+        let (bypassed, spread, active) = measure(&[
+            Insert {
+                enabled: false,
+                settings: filter,
+            },
+            Insert {
+                enabled: false,
+                settings: room,
+            },
+        ]);
+        assert!((bypassed / dry - 1.).abs() < 0.02 && spread == 0. && active == 0);
+    }
+
+    #[test]
     fn monitor_feeds_mismatched_device_rates_and_recovers_from_a_stale_queue() {
-        let (mut send, receive) = channel(settings(0, Scale::Chromatic), 0.5);
+        let (mut send, receive) = channel(MonitorSettings::new(settings(0, Scale::Chromatic), 0.5));
         send.begin(44_100);
         send.block(441);
-        let mut feed = receive.at_rate(48_000);
+        let (mut feed, _rack_worker) = receive.at_rate(48_000).unwrap();
         let mut rendered = Vec::new();
         for block in 0..70 {
             for i in 0..441 {
@@ -783,7 +913,7 @@ mod tests {
                 send.push((0.32 * (TAU * 429. * t).sin()) as f32);
             }
             feed.begin(480);
-            rendered.extend((0..480).map(|_| feed.next()));
+            rendered.extend((0..480).map(|_| feed.next()[0]));
             feed.finish();
         }
         let hz = measure(&rendered[9_000..30_000], 48_000);
@@ -801,7 +931,7 @@ mod tests {
         for _ in 0..8_000 {
             let _ = feed.next();
         }
-        assert!(feed.next().abs() < 1e-5);
+        assert!(feed.next()[0].abs() < 1e-5);
         for _ in 0..441 {
             send.push(0.);
         }

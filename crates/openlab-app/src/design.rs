@@ -10,14 +10,20 @@ pub enum Theme {
     Black,
     Forest,
     Retro,
+    FruityLab,
+    ProLab,
+    Logistical,
 }
-pub const THEMES: [(Theme, &str); 6] = [
+pub const THEMES: [(Theme, &str); 9] = [
     (Theme::OpenLab, "OpenLab"),
     (Theme::Midnight, "Midnight Blue"),
     (Theme::Analog, "Analog Studio"),
     (Theme::Black, "Pure Black"),
     (Theme::Forest, "Forest"),
     (Theme::Retro, "Retro Wave"),
+    (Theme::FruityLab, "FruityLab"),
+    (Theme::ProLab, "ProLab"),
+    (Theme::Logistical, "Logistical"),
 ];
 #[derive(Clone, Copy)]
 pub struct Colors {
@@ -45,6 +51,9 @@ impl Theme {
             Self::Black => (0, 0x111111, 0x252525, 0x888888, 0xffffff),
             Self::Forest => (0x101914, 0x1c2922, 0x293c32, 0x425c4b, 0x80d4a3),
             Self::Retro => (0x191020, 0x2a1c38, 0x3a294c, 0x584264, 0xf39bdd),
+            Self::FruityLab => (0x1c272d, 0x28363e, 0x394950, 0x50636a, 0xb6dc7a),
+            Self::ProLab => (0x222225, 0x2e3034, 0x404449, 0x575e64, 0x83dad2),
+            Self::Logistical => (0x161a25, 0x252b3b, 0x333e54, 0x4e607c, 0xa8c4ff),
         };
         Colors {
             canvas: rgb(canvas),
@@ -52,6 +61,15 @@ impl Theme {
             raised: rgb(raised),
             border: rgb(border),
             accent: rgb(accent),
+        }
+    }
+
+    pub fn control_style(self) -> (u8, C, C) {
+        match self {
+            Self::FruityLab => (4, C::from_rgb(245, 175, 109), self.colors().accent),
+            Self::ProLab => (2, self.colors().accent, C::from_rgb(222, 188, 121)),
+            Self::Logistical => (9, C::from_rgb(200, 176, 247), self.colors().accent),
+            _ => (6, BLUE, PURPLE),
         }
     }
     fn path() -> Option<std::path::PathBuf> {

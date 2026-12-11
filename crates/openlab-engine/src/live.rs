@@ -4,6 +4,7 @@ use cpal::{FromSample, SizedSample, traits::StreamTrait};
 use mix::{BLOCK, Mixer};
 use monitor::{MonitorControl, MonitorFeed, MonitorReceive, MonitorSend, MonitorStatus};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES};
+use openlab_dsp::Insert;
 use openlab_project::LiveTimeline;
 use playback::{OutputSource, RateBuffer, open_output, write_frame};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -66,6 +67,24 @@ impl AudioRouting {
         gain: f32,
         align_to_backing: bool,
     ) -> Result<LivePlayback> {
+        self.record_with_rack(
+            path,
+            mix,
+            at,
+            MonitorSettings::new(tuning, gain),
+            align_to_backing,
+        )
+    }
+
+    pub fn record_with_rack(
+        &self,
+        path: PathBuf,
+        mix: LiveTimeline,
+        at: Frame,
+        settings: MonitorSettings<'_>,
+        align_to_backing: bool,
+    ) -> Result<LivePlayback> {
+        let tuning = settings.tuning;
         ensure!(
             (0.0..=1.0).contains(&tuning.amount)
                 && (0.0..=160.0).contains(&tuning.retune_ms)
@@ -77,14 +96,7 @@ impl AudioRouting {
             // A microphone-only take can start capturing while the output opens.
             clock.playback_ns.store(u64::MAX, Relaxed);
         }
-        LivePlayback::start_with_monitor(
-            self,
-            path,
-            mix,
-            at,
-            Some(Arc::new(clock)),
-            Some((tuning, gain)),
-        )
+        LivePlayback::start_with_monitor(self, path, mix, at, Some(Arc::new(clock)), Some(settings))
     }
 }
 
@@ -110,11 +122,9 @@ impl LivePlayback {
         mix: LiveTimeline,
         at: Frame,
         record_clock: Option<Arc<RecordClock>>,
-        tuning: Option<(TuneSettings, f32)>,
+        settings: Option<MonitorSettings<'_>>,
     ) -> Result<Self> {
-        let (monitor_send, monitor) = tuning
-            .map(|(tuning, gain)| monitor::channel(tuning, gain))
-            .unzip();
+        let (monitor_send, monitor) = settings.map(monitor::channel).unzip();
         let monitor_control = monitor_send.as_ref().map(|send| Arc::clone(&send.control));
         let control = Arc::new(Control::default());
         control.position.store(at, Relaxed);
@@ -216,6 +226,12 @@ impl LivePlayback {
             monitor.set_gain(gain);
         }
     }
+
+    pub fn update_monitor_rack(&self, inserts: &[Insert]) {
+        if let Some(monitor) = &self.monitor_control {
+            monitor.set_rack(inserts);
+        }
+    }
 }
 
 struct LiveDestination {
@@ -266,6 +282,10 @@ fn run(
         return Ok(stats.report(name(&device), &config, path));
     }
     let monitor_control = monitor.as_ref().map(|receive| Arc::clone(&receive.control));
+    let (monitor, mut rack_worker) = monitor
+        .map(|pipe| pipe.at_rate(device_rate))
+        .transpose()?
+        .unzip();
     let stream = open_output(
         &device,
         config,
@@ -276,7 +296,7 @@ fn run(
             stats: Arc::clone(&stats),
             // The capture worker shares this clock with the output callback.
             clock: clock.cloned(),
-            monitor: monitor.map(|pipe| pipe.at_rate(device_rate)),
+            monitor,
         },
     )?;
     if let Some(control) = monitor_control {
@@ -288,6 +308,9 @@ fn run(
     let mut last_callback = 0;
     let mut drain_deadline = None;
     while !stop.load(Relaxed) && !stats.failed.load(Relaxed) {
+        if let Some(worker) = &mut rack_worker {
+            worker.refresh()?;
+        }
         let Changes { seek, mix: updated } = std::mem::take(&mut *control.changes.lock().unwrap());
         let rebuild =
             seek.is_some() || updated.as_ref().is_some_and(|next| !same_graph(&mix, next));
@@ -499,7 +522,7 @@ impl OutputSource for Feed {
                 let mic = monitor.next();
                 write_frame(
                     output,
-                    samples.map(|sample| sample + mic),
+                    std::array::from_fn(|channel| samples[channel] + mic[channel]),
                     &mut output_levels,
                 );
             } else {

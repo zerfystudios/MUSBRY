@@ -23,7 +23,7 @@ Choose **Create Night Drive session** on the home screen to save a playable, fou
 - **Mix console** puts track gain, pan, mute, solo, routing and stock inserts together. Move clips, edit MIDI and change stock FX or mixer settings while the arrangement plays. The status bar shows input and backing output peaks while recording. The effects rack can save and recall an ordered stock chain as a local `.olpreset`.
 - **Songbook** stores lyrics, notes and chords in timestamped sections. Clicking a section moves the playhead during editing or playback. Edit history, autosave and text export include your writing.
 - **Mastering** measures the complete project and a local reference WAV. Audition both at matched loudness, or export a stereo WAV with a single gain adjustment based on the measured loudness and peak ceiling. The reference stays separate from your mix.
-- The **Theme** menu has six built-in palettes. Your choice and up to five recent project paths are kept locally. **Clear list** removes the home screen history.
+- The **Theme** menu has nine built-in palettes, including **FruityLab** with slate and citrus accents, **ProLab** with graphite and aqua accents, and **Logistical** with soft blue and violet. Your choice and up to five recent project paths are kept locally. **Clear list** removes the home screen history.
 
 ## Vocal production and plugin import
 
@@ -42,7 +42,7 @@ See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 3. Drag audio clips along the timeline or onto another unfrozen audio track. Drag a track’s name up or down to reorder it. Each track header has FX, mute, solo, gain and pan controls. Select a clip and open **Clip controls** for trim, split and other edits. **Play** auditions the arrangement from the playhead. **Rewind** jumps to the beginning.
 4. Click **Save** or press **Ctrl+S**. **Export WAV** creates a new stereo float32 WAV from frame zero through the end of the arrangement.
 
-For live vocal tuning, plug in headphones and enable **Live OpenTune** in the recording toolbar. You can hear the mic right away and adjust the key, correction amount or retune speed in **Vocal pitch** as you listen. Press **Record** when ready. The headphones carry the tuned return alongside the backing and the project saves a dry take. [Live OpenTune and latency](docs/vocal-workbench-validation.md#live-monitoring)
+Select your vocal track, load a chain in **FX rack**, and enable **Live OpenTune** in the recording toolbar. Your headphones carry OpenTune and the track’s enabled stock effects, including delay and stereo reverb. Use **Monitor track FX** to switch the rack in or out of the headphone mix, or set correction to 0% to hear the stock effects without pitch correction. The take stays dry and plays back through the track’s rack. [Live OpenTune and latency](docs/vocal-workbench-validation.md#live-monitoring)
 
 The first WAV you import estimates the project BPM and musical key. You can edit both in the transport. The tempo sets the bar ruler and the MIDI and drum grids. [First-import BPM and key](docs/project-tempo-key.md)
 

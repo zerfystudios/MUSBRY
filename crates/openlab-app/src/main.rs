@@ -84,6 +84,7 @@ fn theme(ctx: &egui::Context) {
 
 fn apply_theme(ctx: &egui::Context, theme: design::Theme) {
     let colors = theme.colors();
+    let (radius, hover_outline, active_outline) = theme.control_style();
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = colors.canvas;
     visuals.window_fill = colors.surface;
@@ -95,13 +96,22 @@ fn apply_theme(ctx: &egui::Context, theme: design::Theme) {
         &mut visuals.widgets.hovered,
         &mut visuals.widgets.active,
     ] {
-        widget.corner_radius = CornerRadius::same(6);
+        widget.corner_radius = CornerRadius::same(radius);
         widget.bg_fill = colors.raised;
         widget.weak_bg_fill = colors.raised;
         widget.bg_stroke = Stroke::new(1.0_f32, colors.border);
     }
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BLUE);
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, PURPLE);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, hover_outline);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, active_outline);
+    if matches!(
+        theme,
+        design::Theme::FruityLab | design::Theme::ProLab | design::Theme::Logistical
+    ) {
+        visuals.extreme_bg_color = colors.canvas;
+        visuals.faint_bg_color = colors.surface;
+        visuals.window_corner_radius = CornerRadius::same(radius);
+        visuals.menu_corner_radius = CornerRadius::same(radius);
+    }
     ctx.set_visuals(visuals);
     ctx.style_mut(|style| {
         style.spacing.item_spacing = Vec2::new(8.0, 6.0);

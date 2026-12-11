@@ -1,7 +1,8 @@
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
     [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/creative-' + [Guid]::NewGuid())),
-    [switch]$Screenshots
+    [switch]$Screenshots,
+    [switch]$StudioPalettes
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -40,6 +41,21 @@ function Save-Preview([string]$Name) {
     try { if (!([OpenLabPreview]::PrintWindow($hwnd,$dc,3))) { throw 'Could not capture studio client' } }
     finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
     try { $bitmap.Save((Join-Path $dir "$Name.png"),[Drawing.Imaging.ImageFormat]::Png) } finally { $bitmap.Dispose() }
+}
+function Check-Canvas([string]$Name, [string]$Hex) {
+    if (!$Screenshots) { return }
+    Save-Preview $Name
+    $bitmap = [Drawing.Bitmap]::new((Join-Path $dir "$Name.png"))
+    $rgb = [Convert]::ToInt32($Hex, 16)
+    $matches = 0
+    try {
+        for ($y = 40; $y -lt $bitmap.Height; $y += 17) {
+            for ($x = 40; $x -lt $bitmap.Width; $x += 19) {
+                if (($bitmap.GetPixel($x, $y).ToArgb() -band 0xffffff) -eq $rgb) { $matches++ }
+            }
+        }
+    } finally { $bitmap.Dispose() }
+    if ($matches -lt 20) { throw "$Name did not render the expected canvas color #$Hex" }
 }
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
@@ -140,5 +156,23 @@ try {
     Press 'Forest'
     $null = Wait-Node -Window OpenLab -Name 'Forest theme applied'
     if ((Get-Content (Join-Path $env:OPENLAB_PREFERENCES_DIR 'studio-theme.txt') -Raw) -ne 'Forest') { throw 'Theme preference was not saved' }
+    if ($StudioPalettes) {
+        $swatches = [ordered]@{ FruityLab = '1c272d'; ProLab = '222225'; Logistical = '161a25' }
+        foreach ($theme in $swatches.Keys) {
+            Press 'Theme'
+            Press $theme
+            $null = Wait-Node -Window OpenLab -Name "$theme theme applied"
+            if ((Get-Content (Join-Path $env:OPENLAB_PREFERENCES_DIR 'studio-theme.txt') -Raw) -ne $theme) { throw "$theme was not saved" }
+            Check-Canvas $theme $swatches[$theme]
+        }
+    }
 } finally { Stop-App }
+if ($StudioPalettes) {
+    $script:app = Start-Process -FilePath $exe -PassThru
+    try {
+        Press 'Night Drive'
+        $null = Wait-Node -Window OpenLab -Name 'Project opened'
+        Check-Canvas 'Logistical reopened' '161a25'
+    } finally { Stop-App }
+}
 Write-Output "Creative studio passed. Artifacts are in $dir"

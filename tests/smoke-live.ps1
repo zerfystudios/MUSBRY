@@ -7,7 +7,8 @@ param(
     [string]$OutputDevice,
     [int]$MonoChannel = 1,
     [switch]$OpenTune,
-    [switch]$LowBuffers
+    [switch]$LowBuffers,
+    [switch]$LiveFx
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -20,6 +21,7 @@ $source = Join-Path $dir 'Backing.wav'
 $recordingStatus = if ($InputDevice) { 'Recording from the selected audio input' } else { 'Recording from the Windows default input' }
 if ([bool]$InputDevice -ne [bool]$OutputDevice) { throw 'Supply both InputDevice and OutputDevice to test explicit routing' }
 if ($LowBuffers -and !$OpenTune) { throw 'Use OpenTune with LowBuffers to verify live device periods' }
+if ($LiveFx -and !$OpenTune) { throw 'Use OpenTune with LiveFx to verify the monitor rack' }
 
 Add-Type @'
 using System;
@@ -235,6 +237,17 @@ try {
         $before = @(Get-ChildItem -LiteralPath $media -Filter '*.wav').Count
         Enable-TestMonitoring
         $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active'
+        if ($LiveFx) {
+            Press 'FX rack'
+            Press 'Factory chains'
+            Press 'Laroi Preset'
+            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 7 active"
+            Press 'Bypass'
+            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 6 active"
+            Press 'Enable'
+            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 7 active"
+            Press 'Vocal pitch'
+        }
         if ($LowBuffers) {
             $previewBuffers = (Wait-Node -Window OpenLab -Name 'Live buffers' -Prefix).Current.Name
             if ($previewBuffers -match 'unavailable') { throw "Preview reported $previewBuffers" }
@@ -249,6 +262,14 @@ try {
     $null = Wait-Node -Window OpenLab -Name $recordingStatus
     if ($OpenTune) {
         $null = Wait-Node -Window OpenLab -Name '36% live correction'
+        if ($LiveFx) {
+            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 7 active"
+            Set-StudioToggle 'Monitor track FX' $false
+            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 0 active"
+            $null = Wait-Node -Window OpenLab -Name '36% live correction'
+            Set-StudioToggle 'Monitor track FX' $true
+            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 7 active"
+        }
         if ($LowBuffers) {
             $recordBuffers = (Wait-Node -Window OpenLab -Name 'Live buffers' -Prefix).Current.Name
             if ($recordBuffers -ne $previewBuffers) { throw "Record changed the device periods. Preview: $previewBuffers. Record: $recordBuffers" }
@@ -291,6 +312,9 @@ try {
     }
     $take = $doc.tracks[1].clips[0]
     if ($take.processed) { throw 'The monitor effect was incorrectly printed into the take' }
+    if ($LiveFx -and ($doc.tracks[1].rack_name -ne 'Laroi Preset' -or @($doc.tracks[1].inserts | Where-Object enabled).Count -ne 7)) {
+        throw 'Monitoring bypass changed the saved track rack'
+    }
     $asset = $doc.assets.PSObject.Properties[$take.asset].Value
     if ([Math]::Abs($take.start / $rate - 2) -gt 0.05 -or $asset.frames -lt $rate) {
         throw 'The take is missing or misplaced'

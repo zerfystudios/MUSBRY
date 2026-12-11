@@ -10,6 +10,8 @@ The [M1 studio workflow](../docs/m1-validation.md) tests project persistence, re
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-creative.ps1 -Screenshots` on a Windows desktop with a stereo audio output at the project rate. This separate test creates its own preferences and project, navigates the native UI, and writes screenshots and audio to its artifact folder. It uses the original starter and a generated 440 Hz input. The existing extended studio test covers actual microphone capture. Run desktop UI checks one at a time.
 
+Pass `-StudioPalettes -Screenshots` to switch among all three studio-inspired palettes, sample their rendered canvas colors and verify the last selected theme after reopening.
+
 The optional large-file test runs with `cargo test --locked -p openlab-engine --test long_asset -- --ignored`. Allow at least 700 MB in the test temp directory.
 
 Run `scripts/package-preview.ps1` after the locked Windows release build. The script requires Cargo for the local dependency and notice inventory and creates a new ZIP under target. Extract it locally and compare the three EXE files against the included SHA256SUMS.txt. Public release gates remain on the project checklist.
@@ -37,6 +39,8 @@ To check the signal at a specific stereo output, set `$env:OPENLAB_TEST_OUTPUT` 
 Pass `-OpenTune -LowBuffers` to verify the buffer preferences survive a restart and the negotiated periods carry over from preview to recording. Run `cargo test --release --locked -p openlab-engine --lib monitor_device_periods -- --ignored --nocapture` for a muted microphone and output probe that compares Automatic with Lowest available. Optionally set `OPENLAB_TEST_INPUT` and `OPENLAB_TEST_OUTPUT` to named endpoints and set `OPENLAB_TEST_REQUIRE_LOWER` to require that at least one endpoint actually delivers shorter callbacks.
 
 ## FX rack
+
+Pass `-OpenTune -LiveFx` to `smoke-live.ps1` to verify the seven-stage Laroi rack in preview and recording. It also checks individual bypass in preview, headphone-only FX bypass during a take, and dry clip persistence. The Rust fixture measures attenuation and stereo spread with a generated mic signal.
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-fx.ps1 -Screenshot` on Windows. The test applies Laroi Preset, checks bypass and undo, exports and reloads the preset, and renders a wet WAV with its tail. Pass `-PresetName midwxst` to run the same checks with the 31% mix, 21% size and 10% tone Room Reverb settings.
 

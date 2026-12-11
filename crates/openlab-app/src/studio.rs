@@ -8,9 +8,10 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke};
 use openlab_core::{Frame, KeyMode, MAX_TIMELINE_FRAMES, MusicalKey, Track, TrackKind, Uuid};
+use openlab_dsp::Insert;
 use openlab_engine::{
-    AudioRouting, CaptureOptions, ExportReport, Input, InputMonitor, LivePlayback, Operation,
-    export_wav,
+    AudioRouting, CaptureOptions, ExportReport, Input, InputMonitor, LivePlayback, MonitorSettings,
+    Operation, export_wav,
 };
 use openlab_engine::{MixMetrics, analyze_reference, analyze_timeline, export_wav_with_gain};
 use openlab_project::Project;
@@ -53,6 +54,7 @@ pub struct Studio {
     backing_meter: [f32; 2],
     record_mutes: HashSet<Uuid>,
     monitor_enabled: bool,
+    monitor_fx: bool,
     monitor_db: f32,
     input_monitor: Option<InputMonitor>,
     recent: Vec<PathBuf>,
@@ -215,6 +217,7 @@ impl Studio {
             backing_meter: [0.; 2],
             record_mutes: HashSet::new(),
             monitor_enabled: false,
+            monitor_fx: true,
             monitor_db: -12.,
             input_monitor: None,
             recent: crate::preferences::recent(),
@@ -845,12 +848,17 @@ impl Studio {
                 // Release preview streams before the recording owns the mic and output.
                 self.input_monitor = None;
                 let mix = project.live_timeline(&self.record_mutes)?;
-                let mut backing = self.routing.record_live(
+                let track = recording_track(project, self.selected_track);
+                let settings = MonitorSettings {
+                    tuning: self.vocal.tune_settings(project.session().key),
+                    gain: monitor_gain(self.monitor_db, self.monitor_enabled),
+                    inserts: monitored_inserts(track, self.monitor_enabled && self.monitor_fx),
+                };
+                let mut backing = self.routing.record_with_rack(
                     project.root().to_owned(),
                     mix,
                     self.cursor,
-                    self.vocal.tune_settings(project.session().key),
-                    monitor_gain(self.monitor_db, self.monitor_enabled),
+                    settings,
                     self.cursor < project.session().end(),
                 )?;
                 let op = backing.record(target.path, options, rate)?;
@@ -860,13 +868,7 @@ impl Studio {
                     Take {
                         id: target.id,
                         start: self.cursor,
-                        track: self.selected_track.filter(|id| {
-                            project
-                                .session()
-                                .tracks
-                                .iter()
-                                .any(|track| track.id == *id && track.accepts_audio())
-                        }),
+                        track: track.map(|track| track.id),
                         name,
                     },
                     Some(backing),
@@ -1346,17 +1348,29 @@ impl Studio {
         let Some(project) = &self.project else {
             return Ok(());
         };
-        let settings = self.vocal.tune_settings(project.session().key);
-        let gain = monitor_gain(self.monitor_db, self.monitor_enabled);
+        let target = match &self.job {
+            Some(Job::Record(_, take, _)) => take.track,
+            _ => self.selected_track,
+        };
+        let settings = MonitorSettings {
+            tuning: self.vocal.tune_settings(project.session().key),
+            gain: monitor_gain(self.monitor_db, self.monitor_enabled),
+            inserts: monitored_inserts(
+                recording_track(project, target),
+                self.monitor_enabled && self.monitor_fx,
+            ),
+        };
         if let Some(Job::Record(_, _, backing)) = &self.job {
             if let Some(playback) = backing {
-                playback.update_monitor(settings, gain);
+                playback.update_monitor(settings.tuning, settings.gain);
+                playback.update_monitor_rack(settings.inserts);
             }
         } else if self.monitor_enabled {
             if let Some(preview) = &self.input_monitor {
-                preview.update(settings, gain);
+                preview.update(settings.tuning, settings.gain);
+                preview.update_rack(settings.inserts);
             } else {
-                self.input_monitor = Some(self.routing.monitor_input(settings, gain)?);
+                self.input_monitor = Some(self.routing.monitor_with_rack(settings)?);
             }
         } else {
             self.input_monitor = None;
@@ -1595,7 +1609,21 @@ impl eframe::App for Studio {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.menu_button("Theme", |ui| {
                             for (theme, name) in design::THEMES {
-                                if ui.selectable_label(self.theme == theme, name).clicked() {
+                                let choice = ui
+                                    .horizontal(|ui| {
+                                        let (swatch, _) = ui.allocate_exact_size(
+                                            egui::vec2(10., 14.),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(
+                                            swatch.center(),
+                                            4.,
+                                            theme.colors().accent,
+                                        );
+                                        ui.selectable_label(self.theme == theme, name).clicked()
+                                    })
+                                    .inner;
+                                if choice {
                                     self.theme = theme;
                                     match theme.save() {
                                         Ok(()) => self.set_status(format!("{name} theme applied")),
@@ -1964,9 +1992,17 @@ impl eframe::App for Studio {
                         action = Some(Action::Recover);
                     }
                 });
-                if let Some(live) = live_monitor.filter(|status| self.monitor_enabled && status.ready) {
-                    ui.small(crate::audio_settings::live_buffers(live))
-                        .on_hover_text("Device periods. Live OpenTune processing and hardware add their own delay.");
+                if self.monitor_enabled {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut self.monitor_fx, "Monitor track FX")
+                            .on_hover_text("Hear the selected audio track’s stock rack while previewing, or the take’s track while recording.");
+                        if let Some(live) = live_monitor.filter(|status| status.ready) {
+                            ui.small(format!("Live FX · {} active", live.active_inserts));
+                            ui.separator();
+                            ui.small(crate::audio_settings::live_buffers(live))
+                                .on_hover_text("Device periods. Live OpenTune processing and hardware add their own delay.");
+                        }
+                    });
                 }
             });
         if let Some(project) = &mut self.project
@@ -2248,6 +2284,20 @@ impl eframe::App for Studio {
 
 fn monitor_gain(db: f32, enabled: bool) -> f32 {
     if enabled { 10.0_f32.powf(db / 20.) } else { 0. }
+}
+
+fn recording_track(project: &Project, target: Option<Uuid>) -> Option<&Track> {
+    project
+        .session()
+        .tracks
+        .iter()
+        .find(|track| Some(track.id) == target && track.accepts_audio())
+}
+
+fn monitored_inserts(track: Option<&Track>, enabled: bool) -> &[Insert] {
+    track
+        .filter(|_| enabled)
+        .map_or(&[], |track| track.inserts.as_slice())
 }
 
 pub(crate) fn panel(ui: &egui::Ui) -> egui::Frame {
