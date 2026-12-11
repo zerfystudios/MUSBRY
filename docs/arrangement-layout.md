@@ -8,7 +8,11 @@ The transport and clock sit above a full-width arrangement. The track column sta
 
 Select a track header and use Ctrl+C and Ctrl+V to paste a copy below the selected track in the current project. The copy retains timing, track settings, effects and source media. Drag track names to reorder rows, or use the **Track** menu. Project undo covers pasting and reordering.
 
-Right-click a track header and choose **Duplicate track** to copy the track beneath itself while keeping the current clipboard. Select an audio clip and use Ctrl+C, then select an unfrozen audio track and use Ctrl+V to paste at the playhead. Right-click **Copy clip** and **Paste clip here** place a copy at the clicked time in the destination lane. The clipboard shares media within the open project. Pasted clips retain their trims, fades and rendered audio, and each becomes an independent clip with its own undo step.
+Right-click a track header and choose **Duplicate track** to copy the track beneath itself while keeping the current clipboard.
+
+Ctrl-click audio clips to add them to or remove them from the selection. Drag any selected clip to move the group while retaining the time and track offsets. Each destination lane needs an unfrozen audio track. The group stops together at the start of the timeline. Delete removes the current clip selection. Delete on a track header removes the selected track.
+
+Use Ctrl+C to copy the selected clips and Ctrl+V to paste at the playhead. Keep the group selected to paste onto the same lanes, or select an unfrozen audio track to paste starting in that lane. The clip and lane context menus paste at the clicked time. The earliest clip starts at the paste point, and the topmost copied lane maps to the destination track. Pasted clips share media within the open project and retain their trims, fades and rendered audio. Each move, paste or deletion of a group takes one undo step.
 
 Select an audio clip, open **Clip controls**, and enable **Paint repeats**. Right-drag along the same lane. OpenLab previews consecutive copies at the clip’s exact edited length. Repeats keep trims, fades and rendered pitch edits. A stroke skips an identical repeat and stops at other audio. One stroke creates one undo step.
 

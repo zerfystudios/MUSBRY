@@ -224,6 +224,87 @@ fn pasting_a_clip_keeps_the_trim_and_render_with_independent_undo() {
 }
 
 #[test]
+fn clip_groups_preserve_time_and_lane_offsets_and_edit_atomically() {
+    use openlab_core::{MAX_TIMELINE_FRAMES, Track, TrackKind};
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut project =
+        Project::create(&folder.path().join("Group.openlab"), "Group".into(), 48_000).unwrap();
+    let lead = project.next_asset().unwrap();
+    sample(&lead.path, 48_000);
+    let late = project.attach(lead.id, "Lead".into(), None, 610).unwrap();
+    let other = Track::new("Other".into());
+    let destination = Track::new("Destination".into());
+    let last = Track::new("Last".into());
+    let mut bus = Track::new("Bus".into());
+    bus.kind = TrackKind::Bus;
+    let (other_id, dest_id, last_id) = (other.id, destination.id, last.id);
+    project
+        .edit(|song| {
+            song.tracks.extend([other, destination, last, bus]);
+            Ok(())
+        })
+        .unwrap();
+    let response = project.next_asset().unwrap();
+    sample(&response.path, 48_000);
+    let early = project
+        .attach(response.id, "Response".into(), Some(other_id), 110)
+        .unwrap();
+    let before = project.session().clone();
+    let group = [early, late];
+    let batch = before.copy_clips(&group).unwrap();
+
+    assert!(project.session().copy_clips(&[]).is_err());
+    // The first destination is valid, but there is a bus one row below it.
+    assert!(
+        project
+            .edit(|song| song.paste_clips(&batch, last_id, 20))
+            .is_err()
+    );
+    assert!(
+        project
+            .edit(|song| song.paste_clips(&batch, dest_id, MAX_TIMELINE_FRAMES - 500))
+            .is_err()
+    );
+    assert!(
+        project
+            .edit(|song| song.move_clips(&group, late, last_id, 0))
+            .is_err()
+    );
+    assert_eq!(project.session(), &before);
+
+    let copies = project
+        .edit(|song| song.paste_clips(&batch, dest_id, 20))
+        .unwrap();
+    let after_paste = project.session().tracks.clone();
+    assert_eq!(after_paste[..2], before.tracks[..2]);
+    for (row, start, source) in [(2, 520, lead.id), (3, 20, response.id)] {
+        let clip = &after_paste[row].clips[0];
+        assert_eq!(
+            (clip.id, clip.start, clip.asset),
+            (copies[row - 2], start, source)
+        );
+        assert!(!group.contains(&clip.id));
+    }
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks, before.tracks);
+    project.step_history(false).unwrap();
+    assert_eq!(project.session().tracks, after_paste);
+    project.step_history(true).unwrap();
+
+    // Drag the later clip before the earliest can fit. The group stops at zero.
+    project
+        .edit(|song| song.move_clips(&group, late, dest_id, 20))
+        .unwrap();
+    let moved = &project.session().tracks;
+    assert!(moved[0].clips.is_empty() && moved[1].clips.is_empty());
+    assert_eq!((moved[2].clips[0].id, moved[2].clips[0].start), (late, 500));
+    assert_eq!((moved[3].clips[0].id, moved[3].clips[0].start), (early, 0));
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks, before.tracks);
+}
+
+#[test]
 fn copying_and_reordering_tracks_preserves_media_and_undo() {
     use openlab_core::{Track, TrackKind};
     let folder = tempfile::tempdir().unwrap();

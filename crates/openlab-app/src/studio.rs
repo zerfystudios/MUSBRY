@@ -7,7 +7,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke};
-use openlab_core::{Clip, Frame, KeyMode, MAX_TIMELINE_FRAMES, MusicalKey, Track, TrackKind, Uuid};
+use openlab_core::{
+    ClipBatch, Frame, KeyMode, MAX_TIMELINE_FRAMES, MusicalKey, Track, TrackKind, Uuid,
+};
 use openlab_dsp::Insert;
 use openlab_engine::{
     AudioRouting, CaptureOptions, ExportReport, Input, InputMonitor, LivePlayback, MonitorSettings,
@@ -38,7 +40,7 @@ pub struct Studio {
     recovered: Vec<Uuid>,
     cursor: Frame,
     selected_track: Option<Uuid>,
-    selected_clip: Option<Uuid>,
+    clips: timeline::ClipSelection,
     zoom: f32,
     bars: bool,
     drag: Option<timeline::Drag>,
@@ -72,8 +74,8 @@ enum Dock {
 }
 
 enum ClipboardItem {
-    Track(Track),
-    Clip(Clip),
+    Track(Box<Track>),
+    Clips(ClipBatch),
 }
 
 struct ArrangementClipboard {
@@ -86,7 +88,7 @@ impl ArrangementClipboard {
     fn marker(&self) -> String {
         let kind = match self.item {
             ClipboardItem::Track(_) => "track",
-            ClipboardItem::Clip(_) => "clip",
+            ClipboardItem::Clips(_) => "clip",
         };
         format!("OpenLab {kind} {}", self.token)
     }
@@ -184,8 +186,9 @@ enum Action {
     AddTrack(TrackKind),
     ProjectKey(Option<MusicalKey>),
     DeleteTrack(Uuid),
+    DeleteClips,
     CopyTrack(Uuid),
-    CopyClip(Uuid),
+    CopyClips,
     Paste { track: Option<Uuid>, at: Frame },
     DuplicateTrack(Uuid),
     ReorderTrack(Uuid, usize),
@@ -212,7 +215,7 @@ impl Studio {
             recovered: Vec::new(),
             cursor: 0,
             selected_track: None,
-            selected_clip: None,
+            clips: timeline::ClipSelection::default(),
             zoom: 48.0,
             bars: true,
             drag: None,
@@ -266,7 +269,7 @@ impl Studio {
         self.waves = Waveforms::default();
         self.selected_section = None;
         self.cursor = 0;
-        self.selected_clip = None;
+        self.clips.clear();
         self.drag = None;
         self.editors = editors::Editors::default();
         self.set_status(message);
@@ -339,8 +342,9 @@ impl Studio {
                     | Action::AddTrack(_)
                     | Action::ProjectKey(_)
                     | Action::DeleteTrack(_)
+                    | Action::DeleteClips
                     | Action::CopyTrack(_)
-                    | Action::CopyClip(_)
+                    | Action::CopyClips
                     | Action::Paste { .. }
                     | Action::DuplicateTrack(_)
                     | Action::ReorderTrack(..)
@@ -412,7 +416,7 @@ impl Studio {
             }
             Action::Vocal(which) => {
                 use crate::vocal::Command;
-                let id = self.selected_clip.context("Select an audio clip")?;
+                let id = self.clips.primary().context("Select an audio clip")?;
                 let project = self.project.as_mut().context("Project is closed")?;
                 if matches!(which, Command::Bypass) {
                     project.edit(|song| {
@@ -521,7 +525,7 @@ impl Studio {
                     }
                     Request::Render(path) => {
                         let project = self.project.as_ref().context("Project is closed")?;
-                        let id = self.selected_clip.context("Select an audio clip")?;
+                        let id = self.clips.primary().context("Select an audio clip")?;
                         let source = project.audible_clip_source(id)?;
                         let rate = project.session().sample_rate;
                         let target = project.next_asset()?;
@@ -606,7 +610,7 @@ impl Studio {
             Action::Melody => {
                 let project = self.project.as_ref().context("Open a project first")?;
                 let clip =
-                    project.source_clip(self.selected_clip.context("Select an audio clip")?)?;
+                    project.source_clip(self.clips.primary().context("Select an audio clip")?)?;
                 let rate = project.session().sample_rate;
                 let cancel = Arc::new(AtomicBool::new(false));
                 let signal = cancel.clone();
@@ -759,15 +763,17 @@ impl Studio {
                 let undo = matches!(action, Action::Undo);
                 project.step_history(undo)?;
                 let tracks = &project.session().tracks;
-                if let Some(clip) = self.selected_clip {
-                    if let Some(track) = tracks
+                self.clips.retain(|id| {
+                    tracks
+                        .iter()
+                        .any(|track| track.clips.iter().any(|clip| clip.id == *id))
+                });
+                if let Some(clip) = self.clips.primary()
+                    && let Some(track) = tracks
                         .iter()
                         .find(|track| track.clips.iter().any(|item| item.id == clip))
-                    {
-                        self.selected_track = Some(track.id);
-                    } else {
-                        self.selected_clip = None;
-                    }
+                {
+                    self.selected_track = Some(track.id);
                 }
                 self.selected_track = self
                     .selected_track
@@ -775,22 +781,26 @@ impl Studio {
                 self.drag = None;
                 self.set_status(if undo { "Edit undone" } else { "Edit redone" });
             }
-            Action::CopyTrack(id) | Action::CopyClip(id) => {
+            Action::CopyTrack(_) | Action::CopyClips => {
                 let project = self.project.as_ref().context("Project is closed")?;
                 let tracks = &project.session().tracks;
-                let (item, message) = if matches!(action, Action::CopyTrack(_)) {
+                let (item, message) = if let Action::CopyTrack(id) = action {
                     let track = tracks
                         .iter()
                         .find(|track| track.id == id)
                         .context("Track is missing")?;
-                    (ClipboardItem::Track(track.clone()), "Track copied")
+                    (
+                        ClipboardItem::Track(Box::new(track.clone())),
+                        "Track copied",
+                    )
                 } else {
-                    let clip = tracks
-                        .iter()
-                        .flat_map(|track| &track.clips)
-                        .find(|clip| clip.id == id)
-                        .context("Clip is missing")?;
-                    (ClipboardItem::Clip(clip.clone()), "Clip copied")
+                    let batch = project.session().copy_clips(self.clips.ids())?;
+                    let message = if batch.count() == 1 {
+                        "Clip copied"
+                    } else {
+                        "Clips copied"
+                    };
+                    (ClipboardItem::Clips(batch), message)
                 };
                 let copy = ArrangementClipboard {
                     project: project.session().id,
@@ -810,18 +820,23 @@ impl Studio {
                     .context("Copy a clip or track in this project first")?;
                 let message = match &stored.item {
                     ClipboardItem::Track(source) => {
-                        let id = project
-                            .edit(|session| Ok(session.paste_track(source.clone(), track)))?;
+                        let id = project.edit(|session| {
+                            Ok(session.paste_track(source.as_ref().clone(), track))
+                        })?;
                         self.selected_track = Some(id);
-                        self.selected_clip = None;
+                        self.clips.clear();
                         "Track pasted"
                     }
-                    ClipboardItem::Clip(source) => {
-                        let track = track.context("Select an audio track to paste the clip")?;
-                        let id = project.edit(|session| session.paste_clip(source, track, at))?;
+                    ClipboardItem::Clips(batch) => {
+                        let track = track.context("Select a destination audio track")?;
+                        let ids = project.edit(|session| session.paste_clips(batch, track, at))?;
                         self.selected_track = Some(track);
-                        self.selected_clip = Some(id);
-                        "Clip pasted"
+                        self.clips.replace_pasted(ids);
+                        if batch.count() == 1 {
+                            "Clip pasted"
+                        } else {
+                            "Clips pasted"
+                        }
                     }
                 };
                 self.drag = None;
@@ -831,7 +846,7 @@ impl Studio {
                 let project = self.project.as_mut().context("Project is closed")?;
                 let new_id = project.edit(|session| session.duplicate_track(id))?;
                 self.selected_track = Some(new_id);
-                self.selected_clip = None;
+                self.clips.clear();
                 self.drag = None;
                 self.set_status("Track duplicated");
             }
@@ -844,9 +859,37 @@ impl Studio {
                 let project = self.project.as_mut().context("Project is closed")?;
                 project.edit(|session| session.remove_track(id))?;
                 self.selected_track = None;
-                self.selected_clip = None;
+                self.clips.clear();
                 self.drag = None;
                 self.set_status("Track deleted");
+            }
+            Action::DeleteClips => {
+                let project = self.project.as_mut().context("Project is closed")?;
+                let ids = self.clips.ids();
+                project.edit(|session| {
+                    for &id in ids {
+                        let track = session
+                            .tracks
+                            .iter()
+                            .find(|track| track.clips.iter().any(|clip| clip.id == id))
+                            .context("A selected clip is missing")?;
+                        ensure!(
+                            track.accepts_audio(),
+                            "Unfreeze selected tracks to delete their clips"
+                        );
+                        session.remove_clip(id)?;
+                    }
+                    Ok(())
+                })?;
+                let message = if ids.len() == 1 {
+                    "Clip deleted"
+                } else {
+                    "Clips deleted"
+                };
+                self.clips.clear();
+                self.selected_track = None;
+                self.drag = None;
+                self.set_status(message);
             }
             Action::Play => {
                 let project = self
@@ -1047,7 +1090,7 @@ impl Studio {
                     Ok(id)
                 })?;
                 self.selected_track = Some(id);
-                self.selected_clip = None;
+                self.clips.clear();
                 self.editors.midi = kind.has_notes();
                 self.set_status("Track added");
             }
@@ -1153,7 +1196,7 @@ impl Studio {
     }
 
     fn select_attached(&mut self, asset: Uuid, clip: Uuid) {
-        self.selected_clip = Some(clip);
+        self.clips.select(clip);
         self.selected_track = self
             .project
             .as_ref()
@@ -1237,7 +1280,7 @@ impl Studio {
                                 Ok(())
                             })?;
                         self.selected_track = Some(id);
-                        self.selected_clip = None;
+                        self.clips.clear();
                         self.editors.midi = true;
                         self.page = Page::Arrange;
                         self.set_status(format!("Melody extracted · {count} notes"));
@@ -1354,7 +1397,7 @@ impl Studio {
                     .map_err(|_| anyhow::anyhow!("MIDI import worker panicked"))??;
                 let count = tracks.len();
                 self.selected_track = tracks.first().map(|track| track.id);
-                self.selected_clip = None;
+                self.clips.clear();
                 self.project
                     .as_mut()
                     .context("Project is closed")?
@@ -1554,14 +1597,17 @@ impl eframe::App for Studio {
             {
                 action = Some(Action::Undo);
             } else if matches!(self.page, Page::Arrange | Page::Console)
-                && self.selected_clip.is_none()
                 && self.drag.is_none()
                 && let Some(track) = self.selected_track
                 && !self.editors.drum_roll.is_open_for(track)
                 && ctx
                     .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
             {
-                action = Some(Action::DeleteTrack(track));
+                action = Some(if self.clips.ids().is_empty() {
+                    Action::DeleteTrack(track)
+                } else {
+                    Action::DeleteClips
+                });
             }
         }
         if !settings_open
@@ -1575,15 +1621,16 @@ impl eframe::App for Studio {
                 .is_none_or(|track| !self.editors.drum_roll.is_open_for(track))
             && let Some(project) = &self.project
         {
-            let copy = self
-                .selected_clip
-                .map(Action::CopyClip)
-                .or_else(|| self.selected_track.map(Action::CopyTrack));
-            let marker = self
+            let copy = if self.clips.ids().is_empty() {
+                self.selected_track.map(Action::CopyTrack)
+            } else {
+                Some(Action::CopyClips)
+            };
+            let stored = self
                 .clipboard
                 .as_ref()
-                .filter(|copy| copy.project == project.session().id)
-                .map(ArrangementClipboard::marker);
+                .filter(|copy| copy.project == project.session().id);
+            let marker = stored.map(ArrangementClipboard::marker);
             action = ctx.input_mut(|input| {
                 let event = input.events.iter().position(|event| match event {
                     egui::Event::Copy => copy.is_some(),
@@ -1592,10 +1639,29 @@ impl eframe::App for Studio {
                 })?;
                 match input.events.remove(event) {
                     egui::Event::Copy => copy,
-                    egui::Event::Paste(_) => Some(Action::Paste {
-                        track: self.selected_track,
-                        at: cursor,
-                    }),
+                    egui::Event::Paste(_) => {
+                        let mut track = self.selected_track;
+                        if self.clips.ids().len() > 1
+                            && matches!(
+                                stored.map(|copy| &copy.item),
+                                Some(ClipboardItem::Clips(batch)) if batch.count() > 1
+                            )
+                        {
+                            // With a group still selected, paste back into its top lane by default.
+                            track = project
+                                .session()
+                                .tracks
+                                .iter()
+                                .find(|lane| {
+                                    lane.clips
+                                        .iter()
+                                        .any(|clip| self.clips.ids().contains(&clip.id))
+                                })
+                                .map(|lane| lane.id)
+                                .or(track);
+                        }
+                        Some(Action::Paste { track, at: cursor })
+                    }
                     _ => None,
                 }
             });
@@ -1870,7 +1936,7 @@ impl eframe::App for Studio {
                         });
                         ui.add_enabled_ui(!busy, |ui| {
                             ui.menu_button("MIDI", |ui| {
-                                if ui.add_enabled(self.selected_clip.is_some(),egui::Button::new("Extract melody from clip")).on_hover_text("A single pitched line, up to five minutes. Creates an editable synth track from the dry WAV.").clicked(){action=Some(Action::Melody);ui.close();}
+                                if ui.add_enabled(self.clips.primary().is_some(),egui::Button::new("Extract melody from clip")).on_hover_text("A single pitched line, up to five minutes. Creates an editable synth track from the dry WAV.").clicked(){action=Some(Action::Melody);ui.close();}
                                 if ui.button("Import MIDI").clicked() {
                                     action = Some(Action::MidiImport);
                                     ui.close();
@@ -2029,6 +2095,10 @@ impl eframe::App for Studio {
                         }
                         ui.separator();
                     }
+                    if self.clips.ids().len() > 1 {
+                        ui.label(format!("{} clips selected", self.clips.ids().len()));
+                        ui.separator();
+                    }
                     ui.add(
                         egui::Label::new(RichText::new(&self.status).color(if self.error {
                             ERROR
@@ -2116,7 +2186,7 @@ impl eframe::App for Studio {
                         .iter()
                         .filter(|t| t.frozen.is_none())
                         .flat_map(|t| &t.clips)
-                        .find(|c| Some(c.id) == self.selected_clip)
+                        .find(|c| Some(c.id) == self.clips.primary())
                         .map(|c| {
                             (
                                 crate::vocal::ClipKey(
@@ -2161,7 +2231,7 @@ impl eframe::App for Studio {
                                     cursor,
                                     busy: editing_blocked,
                                     track: self.selected_track,
-                                    clip: &mut self.selected_clip,
+                                    clips: &mut self.clips,
                                 };
                                 if let Err(e) =
                                     timeline::inspector(ui, project, state, &mut self.editors)
@@ -2196,7 +2266,7 @@ impl eframe::App for Studio {
                                 ui,
                                 project,
                                 &mut self.selected_track,
-                                &mut self.selected_clip,
+                                &mut self.clips,
                                 &mut self.editors,
                                 crate::console::View {
                                     busy: mix_blocked,
@@ -2241,13 +2311,17 @@ impl eframe::App for Studio {
                                 grid_bpm: self.bars.then_some(self.editors.bpm),
                                 busy: editing_blocked,
                                 importing_blocked: busy,
-                                has_copied_clip: self.clipboard.as_ref().is_some_and(|copy| {
-                                    copy.project == project.session().id
-                                        && matches!(copy.item, ClipboardItem::Clip(_))
-                                }),
+                                copied_clips: self
+                                    .clipboard
+                                    .as_ref()
+                                    .filter(|copy| copy.project == project.session().id)
+                                    .map_or(0, |copy| match &copy.item {
+                                        ClipboardItem::Clips(batch) => batch.count(),
+                                        ClipboardItem::Track(_) => 0,
+                                    }),
                                 record_mutes: recording.then_some(&mut self.record_mutes),
                                 selected_track: &mut self.selected_track,
-                                selected_clip: &mut self.selected_clip,
+                                clips: &mut self.clips,
                                 drag: &mut self.drag,
                                 waveforms: &mut self.waves,
                                 colors,
@@ -2256,7 +2330,7 @@ impl eframe::App for Studio {
                                 Ok(Some(command)) => {
                                     action = Some(match command {
                                         timeline::Command::Import => Action::Import,
-                                        timeline::Command::CopyClip(id) => Action::CopyClip(id),
+                                        timeline::Command::CopyClips => Action::CopyClips,
                                         timeline::Command::PasteClip { track, at } => {
                                             Action::Paste {
                                                 track: Some(track),

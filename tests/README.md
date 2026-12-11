@@ -26,9 +26,9 @@ Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-dr
 
 ## Arrangement editing
 
-Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-arrangement-edits.ps1` on Windows. It checks cross-track dragging, invalid drops, track deletion, and the Undo and Redo shortcuts against the saved project. Pass `-TrackTools` to also exercise track copy/paste, header reordering, painted repeats, and placing a step in a bar revealed by widening the drum rack.
+Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-arrangement-edits.ps1` on Windows. It checks cross-track dragging, invalid drops, clip and track deletion, and the Undo and Redo shortcuts against the saved project. Pass `-TrackTools` to also exercise track copy/paste, header reordering, painted repeats, and placing a step in a bar revealed by widening the drum rack.
 
-Pass `-ClipClipboard` to verify playhead paste with Ctrl+C and Ctrl+V, exact placement through the right-click lane menu, and **Duplicate track** on the left-hand header. The regression checks that those edits preserve source media and have separate undo steps.
+Pass `-ClipClipboard` to verify playhead paste with Ctrl+C and Ctrl+V, exact placement through the right-click lane menu, and **Duplicate track** on the left-hand header. It also exercises Ctrl-click selection, cross-lane clip groups, spacing after a drag or paste, and deleting a selected group with one-step undo.
 
 ## Live transport
 

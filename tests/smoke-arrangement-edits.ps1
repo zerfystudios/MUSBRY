@@ -21,6 +21,7 @@ public static class ArrangementEditPointer {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extraInfo);
 }
 '@
 
@@ -37,14 +38,18 @@ function Send-Shortcut([string]$Keys) {
     [Windows.Forms.SendKeys]::SendWait($Keys)
 }
 
-function Move-Pointer([Drawing.Point]$From, [Drawing.Point]$To = $From, [switch]$Secondary) {
+function Move-Pointer([Drawing.Point]$From, [Drawing.Point]$To = $From, [switch]$Secondary, [switch]$Control) {
     $null = Get-ForegroundStudio
     [Windows.Forms.Cursor]::Position = $From
     Start-Sleep -Milliseconds 100
     $down = if ($Secondary) { 8 } else { 2 }
     $up = if ($Secondary) { 16 } else { 4 }
-    [ArrangementEditPointer]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
+    if ($Control) {
+        [ArrangementEditPointer]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 70
+    }
     try {
+        [ArrangementEditPointer]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
         Start-Sleep -Milliseconds 85
         if ($From -ne $To) {
             [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(
@@ -53,7 +58,13 @@ function Move-Pointer([Drawing.Point]$From, [Drawing.Point]$To = $From, [switch]
             [Windows.Forms.Cursor]::Position = $To
             Start-Sleep -Milliseconds 100
         }
-    } finally { [ArrangementEditPointer]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero) }
+    } finally {
+        [ArrangementEditPointer]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
+        if ($Control) {
+            Start-Sleep -Milliseconds 70
+            [ArrangementEditPointer]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+        }
+    }
     Start-Sleep -Milliseconds 120
 }
 
@@ -158,6 +169,84 @@ try {
         Send-Shortcut '^z'
         $null = Wait-Node -Window OpenLab -Name 'Edit undone'
         if ((Save-Manifest).tracks.Count -ne 3) { throw 'Undo did not remove the duplicate track' }
+
+        $otherClip = [Drawing.Point]::new([int]($ruler.Left + 5.5 * 48 * $scale), $audioY)
+        Move-Pointer $origin
+        Move-Pointer $otherClip -Control
+        $null = Wait-Node -Window OpenLab -Name '2 clips selected'
+        $shift = [int](48 * $scale)
+        $shiftedOrigin = [Drawing.Point]::new($origin.X + $shift, $leadY)
+        $shiftedOther = [Drawing.Point]::new($otherClip.X + $shift, $audioY)
+        Move-Pointer $origin $shiftedOrigin
+        $groupMoved = Save-Manifest
+        $left = $groupMoved.tracks[0].clips[0]
+        $right = $groupMoved.tracks[1].clips[0]
+        $spacing = $pastedClip.start - $clip.start
+        if ($left.id -ne $clip.id -or $right.id -ne $pastedClip.id -or
+            $right.start - $left.start -ne $spacing -or
+            [Math]::Abs($left.start / $groupMoved.sample_rate - 1) -gt 0.06) {
+            throw 'Group dragging failed to move both clips by the same amount'
+        }
+
+        Move-Pointer $shiftedOther -Control
+        Move-Pointer $shiftedOther -Control
+        Send-Shortcut '^c'
+        $null = Wait-Node -Window OpenLab -Name 'Clips copied'
+        Move-Pointer ([Drawing.Point]::new([int]($ruler.Left + 4 * 48 * $scale + 1), [int]($ruler.Top + $ruler.Height / 2)))
+        Send-Shortcut '^v'
+        $null = Wait-Node -Window OpenLab -Name 'Clips pasted'
+        $keyboard = Save-Manifest
+        $keyboardLeft = $keyboard.tracks[0].clips[1]
+        $keyboardRight = $keyboard.tracks[1].clips[1]
+        if ($keyboardLeft.id -eq $left.id -or $keyboardRight.id -eq $right.id -or
+            $keyboardRight.start - $keyboardLeft.start -ne $spacing -or
+            [Math]::Abs($keyboardLeft.start / $keyboard.sample_rate - 4) -gt 0.05) {
+            throw 'Keyboard group paste did not keep the lane offsets and spacing at the playhead'
+        }
+        Send-Shortcut '{DELETE}'
+        $null = Wait-Node -Window OpenLab -Name 'Clips deleted'
+        $deletedGroup = Save-Manifest
+        if ($deletedGroup.tracks.Count -ne 3 -or $deletedGroup.tracks[0].clips.id -ne $left.id -or
+            $deletedGroup.tracks[1].clips.id -ne $right.id) {
+            throw 'Delete did not remove exactly the selected group'
+        }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $restoredGroup = Save-Manifest
+        if ($restoredGroup.tracks[0].clips[1].id -ne $keyboardLeft.id -or
+            $restoredGroup.tracks[1].clips[1].id -ne $keyboardRight.id) {
+            throw 'One undo did not restore both deleted clips'
+        }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        if ((Save-Manifest).tracks[0].clips.Count -ne 1) { throw 'Undo did not remove the group paste' }
+
+        Move-Pointer $shiftedOrigin
+        Move-Pointer $shiftedOther -Control
+        Move-Pointer $shiftedOther -Control
+        Send-Shortcut '^c'
+        $null = Wait-Node -Window OpenLab -Name 'Clip copied'
+        Move-Pointer $shiftedOther -Control
+        Move-Pointer $shiftedOrigin -Secondary
+        Press 'Copy selected clips'
+        $null = Wait-Node -Window OpenLab -Name 'Clips copied'
+        Move-Pointer ([Drawing.Point]::new([int]($ruler.Left + 5 * 48 * $scale + 1), $leadY)) -Secondary
+        Press 'Paste clips here'
+        $null = Wait-Node -Window OpenLab -Name 'Clips pasted'
+        $context = Save-Manifest
+        if ($context.tracks[1].clips[1].start - $context.tracks[0].clips[1].start -ne $spacing -or
+            [Math]::Abs($context.tracks[0].clips[1].start / $context.sample_rate - 5) -gt 0.05) {
+            throw 'Context group paste did not use the clicked position while keeping clip spacing'
+        }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $unmovedGroup = Save-Manifest
+        if ($unmovedGroup.tracks[0].clips[0].start -ne $clip.start -or
+            $unmovedGroup.tracks[1].clips[0].start -ne $pastedClip.start) {
+            throw 'One undo did not return both dragged clips to their original positions'
+        }
         Send-Shortcut '^z'
         $restored = Save-Manifest
         if ($restored.tracks[1].clips.Count -ne 0 -or $restored.tracks[0].clips[0].id -ne $clip.id) {
@@ -189,7 +278,14 @@ try {
         throw 'A straight vertical drag should keep the clip at its original time'
     }
     Send-Shortcut '{DELETE}'
-    if ((Save-Manifest).tracks.Count -ne 3) { throw 'Delete removed a track while its clip was selected' }
+    $null = Wait-Node -Window OpenLab -Name 'Clip deleted'
+    $deletedClip = Save-Manifest
+    if ($deletedClip.tracks.Count -ne 3 -or $deletedClip.tracks[1].clips.Count -ne 0) {
+        throw 'Delete did not remove only the selected clip'
+    }
+    Send-Shortcut '^z'
+    $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+    if ((Save-Manifest).tracks[1].clips[0].id -ne $clip.id) { throw 'Undo did not restore the deleted clip' }
 
     $header = (Wait-Node -Window OpenLab -Name 'Audio 2').Current.BoundingRectangle
     Move-Pointer ([Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2)))

@@ -12,6 +12,9 @@ use anyhow::{Context, Result, ensure};
 use openlab_dsp::Insert;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+mod clip_groups;
+pub use clip_groups::{ClipBatch, ClipPlacement};
 pub use uuid::Uuid;
 
 pub type Frame = u64;
@@ -625,30 +628,10 @@ impl Session {
 
     /// Paste an independent region that shares the project's immutable audio.
     pub fn paste_clip(&mut self, source: &Clip, destination: Uuid, start: Frame) -> Result<Uuid> {
-        let track = self
-            .tracks
-            .iter_mut()
-            .find(|track| track.id == destination)
-            .context("Destination track is missing")?;
-        ensure!(track.accepts_audio(), "Choose an unfrozen audio track");
-        let asset = self
-            .assets
-            .get(&source.asset)
-            .context("Copied source audio is unavailable")?;
-        let frames = source.frames(asset);
-        ensure!(
-            start
-                .checked_add(frames)
-                .is_some_and(|end| end <= MAX_TIMELINE_FRAMES),
-            "Clip exceeds the RIFF timeline limit"
-        );
-        let id = Uuid::new_v4();
-        track.clips.push(Clip {
-            id,
-            start,
-            take: None,
-            ..source.clone()
-        });
+        let row = self.audio_slot(destination)?;
+        let clip = self.pasted_clip(source, start)?;
+        let id = clip.id;
+        self.tracks[row].clips.push(clip);
         Ok(id)
     }
 
@@ -757,64 +740,15 @@ impl Session {
     }
 
     pub fn move_clip(&mut self, id: Uuid, destination: Uuid, start: Frame) -> Result<()> {
-        let (source, index) = self
-            .tracks
-            .iter()
-            .enumerate()
-            .find_map(|(source, track)| {
-                track
-                    .clips
-                    .iter()
-                    .position(|clip| clip.id == id)
-                    .map(|index| (source, index))
-            })
-            .context("Clip is missing")?;
-        let target = self
-            .tracks
-            .iter()
-            .position(|track| track.id == destination)
-            .context("Destination track is missing")?;
+        let plan = self.clip_move_plan(&[id], id, destination, start)?;
         ensure!(
-            self.tracks[source].frozen.is_none() && self.tracks[target].accepts_audio(),
-            "Choose an unfrozen audio track"
+            plan.iter().any(
+                |item| self.tracks[item.source_row].clips[item.source_clip].id == id
+                    && item.start == start
+            ),
+            "Clip or alternate take falls outside the timeline"
         );
-
-        let clip = &self.tracks[source].clips[index];
-        ensure!(
-            start <= MAX_TIMELINE_FRAMES - clip.frames(&self.assets[&clip.asset]),
-            "Clip exceeds the RIFF timeline limit"
-        );
-        if source == target {
-            self.tracks[source].clips[index].start = start;
-            return Ok(());
-        }
-
-        // Move the take group together so alternate takes remain available at the new track.
-        let group = clip.take.map(|take| take.group);
-        let offset = start as i64 - clip.start as i64;
-        let belongs = |item: &Clip| {
-            item.id == id
-                || group.is_some_and(|group| item.take.is_some_and(|take| take.group == group))
-        };
-        let mut members = Vec::new();
-        for member in self.tracks[source]
-            .clips
-            .iter()
-            .filter(|item| belongs(item))
-        {
-            let position = member
-                .start
-                .checked_add_signed(offset)
-                .filter(|&position| {
-                    position <= MAX_TIMELINE_FRAMES - member.frames(&self.assets[&member.asset])
-                })
-                .context("An alternate take falls outside the timeline at that position")?;
-            let mut member = member.clone();
-            member.start = position;
-            members.push(member);
-        }
-        self.tracks[source].clips.retain(|item| !belongs(item));
-        self.tracks[target].clips.extend(members);
+        self.apply_clip_move(plan);
         Ok(())
     }
 
