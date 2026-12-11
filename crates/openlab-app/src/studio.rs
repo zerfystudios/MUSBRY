@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke};
-use openlab_core::{Frame, KeyMode, MAX_TIMELINE_FRAMES, MusicalKey, Track, TrackKind, Uuid};
+use openlab_core::{Clip, Frame, KeyMode, MAX_TIMELINE_FRAMES, MusicalKey, Track, TrackKind, Uuid};
 use openlab_dsp::Insert;
 use openlab_engine::{
     AudioRouting, CaptureOptions, ExportReport, Input, InputMonitor, LivePlayback, MonitorSettings,
@@ -42,7 +42,7 @@ pub struct Studio {
     zoom: f32,
     bars: bool,
     drag: Option<timeline::Drag>,
-    track_clipboard: Option<TrackClipboard>,
+    clipboard: Option<ArrangementClipboard>,
     editors: editors::Editors,
     page: Page,
     selected_section: Option<Frame>,
@@ -71,15 +71,24 @@ enum Dock {
     Clip,
 }
 
-struct TrackClipboard {
-    project: Uuid,
-    token: Uuid,
-    track: Track,
+enum ClipboardItem {
+    Track(Track),
+    Clip(Clip),
 }
 
-impl TrackClipboard {
+struct ArrangementClipboard {
+    project: Uuid,
+    token: Uuid,
+    item: ClipboardItem,
+}
+
+impl ArrangementClipboard {
     fn marker(&self) -> String {
-        format!("OpenLab track {}", self.token)
+        let kind = match self.item {
+            ClipboardItem::Track(_) => "track",
+            ClipboardItem::Clip(_) => "clip",
+        };
+        format!("OpenLab {kind} {}", self.token)
     }
 }
 
@@ -176,7 +185,9 @@ enum Action {
     ProjectKey(Option<MusicalKey>),
     DeleteTrack(Uuid),
     CopyTrack(Uuid),
-    PasteTrack,
+    CopyClip(Uuid),
+    Paste { track: Option<Uuid>, at: Frame },
+    DuplicateTrack(Uuid),
     ReorderTrack(Uuid, usize),
     Undo,
     Redo,
@@ -205,7 +216,7 @@ impl Studio {
             zoom: 48.0,
             bars: true,
             drag: None,
-            track_clipboard: None,
+            clipboard: None,
             editors: editors::Editors::default(),
             page: Page::Arrange,
             selected_section: None,
@@ -329,7 +340,9 @@ impl Studio {
                     | Action::ProjectKey(_)
                     | Action::DeleteTrack(_)
                     | Action::CopyTrack(_)
-                    | Action::PasteTrack
+                    | Action::CopyClip(_)
+                    | Action::Paste { .. }
+                    | Action::DuplicateTrack(_)
                     | Action::ReorderTrack(..)
                     | Action::Drum(
                         crate::drums::Command::Preview { .. } | crate::drums::Command::Seek(_)
@@ -762,38 +775,65 @@ impl Studio {
                 self.drag = None;
                 self.set_status(if undo { "Edit undone" } else { "Edit redone" });
             }
-            Action::CopyTrack(id) => {
+            Action::CopyTrack(id) | Action::CopyClip(id) => {
                 let project = self.project.as_ref().context("Project is closed")?;
-                let track = project
-                    .session()
-                    .tracks
-                    .iter()
-                    .find(|track| track.id == id)
-                    .context("Track is missing")?
-                    .clone();
-                let copy = TrackClipboard {
+                let tracks = &project.session().tracks;
+                let (item, message) = if matches!(action, Action::CopyTrack(_)) {
+                    let track = tracks
+                        .iter()
+                        .find(|track| track.id == id)
+                        .context("Track is missing")?;
+                    (ClipboardItem::Track(track.clone()), "Track copied")
+                } else {
+                    let clip = tracks
+                        .iter()
+                        .flat_map(|track| &track.clips)
+                        .find(|clip| clip.id == id)
+                        .context("Clip is missing")?;
+                    (ClipboardItem::Clip(clip.clone()), "Clip copied")
+                };
+                let copy = ArrangementClipboard {
                     project: project.session().id,
                     token: Uuid::new_v4(),
-                    track,
+                    item,
                 };
                 ctx.copy_text(copy.marker());
-                self.track_clipboard = Some(copy);
-                self.set_status("Track copied");
+                self.clipboard = Some(copy);
+                self.set_status(message);
             }
-            Action::PasteTrack => {
+            Action::Paste { track, at } => {
                 let project = self.project.as_mut().context("Project is closed")?;
                 let stored = self
-                    .track_clipboard
+                    .clipboard
                     .as_ref()
                     .filter(|copy| copy.project == project.session().id)
-                    .context("Copy a track in this project first")?;
-                let new_id = project.edit(|session| {
-                    Ok(session.paste_track(stored.track.clone(), self.selected_track))
-                })?;
+                    .context("Copy a clip or track in this project first")?;
+                let message = match &stored.item {
+                    ClipboardItem::Track(source) => {
+                        let id = project
+                            .edit(|session| Ok(session.paste_track(source.clone(), track)))?;
+                        self.selected_track = Some(id);
+                        self.selected_clip = None;
+                        "Track pasted"
+                    }
+                    ClipboardItem::Clip(source) => {
+                        let track = track.context("Select an audio track to paste the clip")?;
+                        let id = project.edit(|session| session.paste_clip(source, track, at))?;
+                        self.selected_track = Some(track);
+                        self.selected_clip = Some(id);
+                        "Clip pasted"
+                    }
+                };
+                self.drag = None;
+                self.set_status(message);
+            }
+            Action::DuplicateTrack(id) => {
+                let project = self.project.as_mut().context("Project is closed")?;
+                let new_id = project.edit(|session| session.duplicate_track(id))?;
                 self.selected_track = Some(new_id);
                 self.selected_clip = None;
                 self.drag = None;
-                self.set_status("Track pasted");
+                self.set_status("Track duplicated");
             }
             Action::ReorderTrack(id, slot) => {
                 let project = self.project.as_mut().context("Project is closed")?;
@@ -1535,21 +1575,27 @@ impl eframe::App for Studio {
                 .is_none_or(|track| !self.editors.drum_roll.is_open_for(track))
             && let Some(project) = &self.project
         {
-            let copy_target = self.selected_track.filter(|_| self.selected_clip.is_none());
+            let copy = self
+                .selected_clip
+                .map(Action::CopyClip)
+                .or_else(|| self.selected_track.map(Action::CopyTrack));
             let marker = self
-                .track_clipboard
+                .clipboard
                 .as_ref()
                 .filter(|copy| copy.project == project.session().id)
-                .map(TrackClipboard::marker);
+                .map(ArrangementClipboard::marker);
             action = ctx.input_mut(|input| {
                 let event = input.events.iter().position(|event| match event {
-                    egui::Event::Copy => copy_target.is_some(),
+                    egui::Event::Copy => copy.is_some(),
                     egui::Event::Paste(text) => marker.as_ref() == Some(text),
                     _ => false,
                 })?;
                 match input.events.remove(event) {
-                    egui::Event::Copy => copy_target.map(Action::CopyTrack),
-                    egui::Event::Paste(_) => Some(Action::PasteTrack),
+                    egui::Event::Copy => copy,
+                    egui::Event::Paste(_) => Some(Action::Paste {
+                        track: self.selected_track,
+                        at: cursor,
+                    }),
                     _ => None,
                 }
             });
@@ -1802,6 +1848,10 @@ impl eframe::App for Studio {
                                         action = Some(Action::CopyTrack(track.id));
                                         ui.close();
                                     }
+                                    if ui.button("Duplicate track").clicked() {
+                                        action = Some(Action::DuplicateTrack(track.id));
+                                        ui.close();
+                                    }
                                     if ui.add_enabled(index > 0, egui::Button::new("Move track up")).clicked() {
                                         action = Some(Action::ReorderTrack(track.id, index - 1));
                                         ui.close();
@@ -1811,9 +1861,9 @@ impl eframe::App for Studio {
                                         ui.close();
                                     }
                                 }
-                                let has_copy = self.track_clipboard.as_ref().is_some_and(|copy| copy.project == project.session().id);
+                                let has_copy = self.clipboard.as_ref().is_some_and(|copy| copy.project == project.session().id && matches!(copy.item, ClipboardItem::Track(_)));
                                 if ui.add_enabled(has_copy, egui::Button::new("Paste track")).clicked() {
-                                    action = Some(Action::PasteTrack);
+                                    action = Some(Action::Paste { track: self.selected_track, at: cursor });
                                     ui.close();
                                 }
                             });
@@ -2191,6 +2241,10 @@ impl eframe::App for Studio {
                                 grid_bpm: self.bars.then_some(self.editors.bpm),
                                 busy: editing_blocked,
                                 importing_blocked: busy,
+                                has_copied_clip: self.clipboard.as_ref().is_some_and(|copy| {
+                                    copy.project == project.session().id
+                                        && matches!(copy.item, ClipboardItem::Clip(_))
+                                }),
                                 record_mutes: recording.then_some(&mut self.record_mutes),
                                 selected_track: &mut self.selected_track,
                                 selected_clip: &mut self.selected_clip,
@@ -2199,8 +2253,22 @@ impl eframe::App for Studio {
                                 colors,
                             };
                             match timeline::arrangement(ui, project, state, &mut self.editors) {
-                                Ok(true) => action = Some(Action::Import),
-                                Ok(false) => {}
+                                Ok(Some(command)) => {
+                                    action = Some(match command {
+                                        timeline::Command::Import => Action::Import,
+                                        timeline::Command::CopyClip(id) => Action::CopyClip(id),
+                                        timeline::Command::PasteClip { track, at } => {
+                                            Action::Paste {
+                                                track: Some(track),
+                                                at,
+                                            }
+                                        }
+                                        timeline::Command::DuplicateTrack(id) => {
+                                            Action::DuplicateTrack(id)
+                                        }
+                                    })
+                                }
+                                Ok(None) => {}
                                 Err(e) => self.fail(e),
                             }
                         }

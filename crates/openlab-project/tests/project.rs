@@ -136,6 +136,94 @@ fn deleting_a_track_reconnects_bus_routes_and_undo_restores_the_track() {
 }
 
 #[test]
+fn pasting_a_clip_keeps_the_trim_and_render_with_independent_undo() {
+    use openlab_core::{MAX_TIMELINE_FRAMES, Track, TrackKind};
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("Clipboard.openlab");
+    let mut project = Project::create(&root, "Clipboard".into(), 48_000).unwrap();
+    let source = project.next_asset().unwrap();
+    sample(&source.path, 48_000);
+    project.attach(source.id, "Lead".into(), None, 32).unwrap();
+    let source_track = project.session().tracks[0].id;
+    let retake = project.next_asset().unwrap();
+    let mut wav = RecordingWav::create(&retake.path, 48_000, 1).unwrap();
+    for _ in 0..256 {
+        wav.write([0.25, 0.]).unwrap();
+    }
+    wav.finish().unwrap();
+    let clip = project
+        .attach(retake.id, "Retake".into(), Some(source_track), 32)
+        .unwrap();
+    let rendered = project.next_asset().unwrap();
+    let mut wav = RecordingWav::create(&rendered.path, 48_000, 1).unwrap();
+    for _ in 0..256 {
+        wav.write([0.125, 0.]).unwrap();
+    }
+    wav.finish().unwrap();
+    project
+        .attach_processed(clip, rendered.id, "Tuned".into())
+        .unwrap();
+
+    let audio = Track::new("Double".into());
+    let destination = audio.id;
+    let mut bus = Track::new("Bus".into());
+    bus.kind = TrackKind::Bus;
+    let bus_id = bus.id;
+    project
+        .edit(|song| {
+            let retake = song.tracks[0]
+                .clips
+                .iter_mut()
+                .find(|item| item.id == clip)
+                .unwrap();
+            retake.source_start = 16;
+            retake.length = Some(128);
+            retake.fade_in = 4;
+            retake.fade_out = 16;
+            retake.processed.as_mut().unwrap().source_start = 12;
+            song.tracks.extend([audio, bus]);
+            Ok(())
+        })
+        .unwrap();
+
+    let before = project.session().clone();
+    let snapshot = before.tracks[0]
+        .clips
+        .iter()
+        .find(|item| item.id == clip)
+        .unwrap();
+    for (track, time) in [(bus_id, 1000), (destination, MAX_TIMELINE_FRAMES)] {
+        assert!(
+            project
+                .edit(|song| song.paste_clip(snapshot, track, time))
+                .is_err()
+        );
+        assert_eq!(project.session(), &before);
+    }
+    let pasted = project
+        .edit(|song| song.paste_clip(snapshot, destination, 1024))
+        .unwrap();
+    assert_ne!(pasted, clip);
+    let mut expected = snapshot.clone();
+    expected.id = pasted;
+    expected.start = 1024;
+    expected.take = None;
+    assert_eq!(project.session().tracks[1].clips, [expected.clone()]);
+    assert_eq!(project.session().tracks[0], before.tracks[0]);
+    assert_eq!(project.session().assets, before.assets);
+    project.step_history(true).unwrap();
+    assert_eq!(project.session().tracks, before.tracks);
+    project.step_history(false).unwrap();
+    project.save().unwrap();
+    drop(project);
+    let reopened = Project::open(&root.join("Project.openlab"))
+        .unwrap()
+        .project;
+    assert_eq!(reopened.session().tracks[1].clips, [expected]);
+}
+
+#[test]
 fn copying_and_reordering_tracks_preserves_media_and_undo() {
     use openlab_core::{Track, TrackKind};
     let folder = tempfile::tempdir().unwrap();
@@ -167,7 +255,7 @@ fn copying_and_reordering_tracks_preserves_media_and_undo() {
         .unwrap();
     let source = project.session().tracks[0].clone();
     let duplicate = project
-        .edit(|song| Ok(song.paste_track(source.clone(), Some(source.id))))
+        .edit(|song| song.duplicate_track(source.id))
         .unwrap();
     let copied = &project.session().tracks[1];
     assert_eq!(copied.id, duplicate);

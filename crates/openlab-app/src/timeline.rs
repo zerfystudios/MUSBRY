@@ -16,12 +16,20 @@ pub struct View<'a> {
     pub grid_bpm: Option<u32>,
     pub busy: bool,
     pub importing_blocked: bool,
+    pub has_copied_clip: bool,
     pub record_mutes: Option<&'a mut HashSet<Uuid>>,
     pub selected_track: &'a mut Option<Uuid>,
     pub selected_clip: &'a mut Option<Uuid>,
     pub drag: &'a mut Option<Drag>,
     pub waveforms: &'a mut crate::waveforms::Waveforms,
     pub colors: crate::design::Colors,
+}
+
+pub enum Command {
+    Import,
+    CopyClip(Uuid),
+    PasteClip { track: Uuid, at: Frame },
+    DuplicateTrack(Uuid),
 }
 
 #[derive(Clone, Copy)]
@@ -68,14 +76,14 @@ pub fn arrangement(
     project: &mut Project,
     mut state: View<'_>,
     editors: &mut Editors,
-) -> Result<bool> {
+) -> Result<Option<Command>> {
     let mut edit = None;
-    let mut import = false;
+    let mut command = None;
     ui.push_id(project.session().id, |ui| {
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                (edit, import) = draw_grid(ui, project, &mut state, editors);
+                (edit, command) = draw_grid(ui, project, &mut state, editors);
             });
     });
     match (edit, state.record_mutes) {
@@ -92,7 +100,7 @@ pub fn arrangement(
         }
         _ => {}
     }
-    Ok(import)
+    Ok(command)
 }
 
 pub fn toggle_record_mute(mutes: &mut HashSet<Uuid>, id: Uuid) {
@@ -393,7 +401,7 @@ fn draw_grid(
     project: &Project,
     state: &mut View<'_>,
     editors: &mut Editors,
-) -> (Option<Edit>, bool) {
+) -> (Option<Edit>, Option<Command>) {
     let session = project.session();
     let rate = f64::from(session.sample_rate);
     let points_per_frame = f64::from(state.zoom) / rate;
@@ -442,6 +450,7 @@ fn draw_grid(
         *state.cursor = frame_of(pos.x);
     }
     let mut edit = None;
+    let mut command = None;
     whole.rect_filled(area, 0, colors.canvas);
     whole.rect_filled(
         Rect::from_min_max(egui::pos2(pinned_left, area.top()), ruler.right_bottom()),
@@ -596,9 +605,14 @@ fn draw_grid(
             FontId::monospace(11.),
             ink,
         );
-        let row_select = ui.interact(
-            row.intersect(viewport),
-            ui.id().with((track.id, "select_track")),
+        let header_select = ui.interact(
+            header.intersect(viewport),
+            ui.id().with((track.id, "select_header")),
+            egui::Sense::click(),
+        );
+        let lane_select = ui.interact(
+            row.intersect(visible),
+            ui.id().with((track.id, "select_lane")),
             egui::Sense::click(),
         );
         let title = Rect::from_min_size(header.min + egui::vec2(33., 5.), egui::vec2(123., 26.));
@@ -615,9 +629,33 @@ fn draw_grid(
             .inner
             .on_hover_text(format!("{} · {kind} · Drag to reorder", track.name));
         let dragging = title.drag_started_by(egui::PointerButton::Primary);
-        if (title.clicked() || row_select.clicked() || dragging) && !state.busy {
+        if !state.busy
+            && (title.clicked()
+                || header_select.clicked()
+                || lane_select.clicked()
+                || title.secondary_clicked()
+                || header_select.secondary_clicked()
+                || lane_select.secondary_clicked()
+                || dragging)
+        {
             *state.selected_track = Some(track.id);
             *state.selected_clip = None;
+        }
+        if !state.busy {
+            command = command
+                .or_else(|| track_menu(&title, track.id))
+                .or_else(|| track_menu(&header_select, track.id));
+            if track.accepts_audio() {
+                command = command.or_else(|| {
+                    clip_menu(
+                        &lane_select,
+                        None,
+                        track.id,
+                        state.has_copied_clip,
+                        frame_of,
+                    )
+                });
+            }
         }
         if dragging && !state.busy {
             *state.drag = Some(Drag::ReorderTrack(track.id));
@@ -746,9 +784,20 @@ fn draw_grid(
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, !state.busy, &asset.name)
             });
             let started = response.drag_started_by(egui::PointerButton::Primary);
-            if response.clicked() || started {
+            if response.clicked() || response.secondary_clicked() || started {
                 *state.selected_clip = Some(clip.id);
                 *state.selected_track = Some(track.id);
+            }
+            if !state.busy {
+                command = command.or_else(|| {
+                    clip_menu(
+                        &response,
+                        Some(clip.id),
+                        track.id,
+                        track.accepts_audio() && state.has_copied_clip,
+                        frame_of,
+                    )
+                });
             }
             if started && let Some(press) = ui.input(|input| input.pointer.press_origin()) {
                 *state.drag = Some(Drag::MoveClip {
@@ -1011,7 +1060,6 @@ fn draw_grid(
         egui::pos2(x, top),
         egui::pos2(visible.right() - 10., top + 50.),
     );
-    let mut import = false;
     if target.is_positive() && target.intersects(visible) {
         let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         let outline = if hovering {
@@ -1040,11 +1088,14 @@ fn draw_grid(
                 )
             })
             .inner;
-        import = result
+        if result
             .on_hover_text(
                 "Click to browse for a WAV. Drop a WAV or MIDI file to import at the playhead.",
             )
-            .clicked();
+            .clicked()
+        {
+            command = Some(Command::Import);
+        }
     }
     whole.vline(
         header_x,
@@ -1063,7 +1114,57 @@ fn draw_grid(
             },
         );
     }
-    (edit, import)
+    (edit, command)
+}
+
+fn track_menu(response: &egui::Response, id: Uuid) -> Option<Command> {
+    egui::Popup::context_menu(response)
+        .show(|ui| {
+            ui.button("Duplicate track").clicked().then(|| {
+                ui.close();
+                Command::DuplicateTrack(id)
+            })
+        })
+        .and_then(|menu| menu.inner)
+}
+
+fn clip_menu(
+    response: &egui::Response,
+    clip: Option<Uuid>,
+    track: Uuid,
+    can_paste: bool,
+    frame_of: impl Fn(f32) -> Frame,
+) -> Option<Command> {
+    let anchor = response.id.with("paste_frame");
+    if response.secondary_clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        response
+            .ctx
+            .data_mut(|data| data.insert_temp(anchor, frame_of(pos.x)));
+    }
+    egui::Popup::context_menu(response)
+        .show(|ui| {
+            if let Some(id) = clip
+                && ui.button("Copy clip").clicked()
+            {
+                ui.close();
+                return Some(Command::CopyClip(id));
+            }
+            let at = ui.data(|data| data.get_temp::<Frame>(anchor));
+            let paste = ui.add_enabled(
+                can_paste && at.is_some(),
+                egui::Button::new("Paste clip here"),
+            );
+            if paste.clicked()
+                && let Some(at) = at
+            {
+                ui.close();
+                return Some(Command::PasteClip { track, at });
+            }
+            None
+        })
+        .and_then(|menu| menu.inner)
 }
 
 fn track_value(
@@ -1174,23 +1275,19 @@ fn apply(project: &mut Project, edit: Edit, selected_clip: &mut Option<Uuid>) ->
             Edit::Trim(id, at, start) => session.trim(id, at, start)?,
             Edit::Split(id, at) => return Ok(Some(session.split(id, at)?)),
             Edit::Duplicate(id) => {
-                let track = session
+                let (track, source) = session
                     .tracks
-                    .iter_mut()
-                    .find(|track| track.clips.iter().any(|clip| clip.id == id))
-                    .context("Clip no longer exists")?;
-                let mut copy = track
-                    .clips
                     .iter()
-                    .find(|clip| clip.id == id)
-                    .unwrap()
-                    .clone();
-                copy.start += copy.frames(&session.assets[&copy.asset]);
-                copy.id = Uuid::new_v4();
-                copy.take = None;
-                let id = copy.id;
-                track.clips.push(copy);
-                return Ok(Some(id));
+                    .find_map(|track| {
+                        track
+                            .clips
+                            .iter()
+                            .find(|clip| clip.id == id)
+                            .map(|clip| (track.id, clip))
+                    })
+                    .context("Clip no longer exists")?;
+                let at = source.start + source.frames(&session.assets[&source.asset]);
+                return Ok(Some(session.paste_clip(&source.clone(), track, at)?));
             }
         }
         Ok(None)

@@ -39,6 +39,7 @@
 - [x] Add durable edit transactions and session undo/redo.
 - [x] Delete selected tracks from the keyboard and move clips between unfrozen audio tracks with undo and redo.
 - [x] Copy and paste tracks within a project, reorder track headers, and paint frame-aligned clip repeats as undoable edits.
+- [x] Copy and paste audio clips with keyboard shortcuts and context menus. Duplicate tracks from their headers.
 - [x] Add alternate takes, track mute/solo/pan, nested bus outputs, interpolated gain automation and pre-fader freeze/unfreeze.
 - [x] Add frame-based notes, Standard MIDI File import and export, and rendered MIDI.
 - [x] Estimate project BPM and key on first WAV import. Save both settings and use them in the transport, editing grids, MIDI export and OpenTune.

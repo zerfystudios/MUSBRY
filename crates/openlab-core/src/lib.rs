@@ -613,6 +613,45 @@ impl Session {
         id
     }
 
+    pub fn duplicate_track(&mut self, id: Uuid) -> Result<Uuid> {
+        let track = self
+            .tracks
+            .iter()
+            .find(|track| track.id == id)
+            .context("Track is missing")?
+            .clone();
+        Ok(self.paste_track(track, Some(id)))
+    }
+
+    /// Paste an independent region that shares the project's immutable audio.
+    pub fn paste_clip(&mut self, source: &Clip, destination: Uuid, start: Frame) -> Result<Uuid> {
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|track| track.id == destination)
+            .context("Destination track is missing")?;
+        ensure!(track.accepts_audio(), "Choose an unfrozen audio track");
+        let asset = self
+            .assets
+            .get(&source.asset)
+            .context("Copied source audio is unavailable")?;
+        let frames = source.frames(asset);
+        ensure!(
+            start
+                .checked_add(frames)
+                .is_some_and(|end| end <= MAX_TIMELINE_FRAMES),
+            "Clip exceeds the RIFF timeline limit"
+        );
+        let id = Uuid::new_v4();
+        track.clips.push(Clip {
+            id,
+            start,
+            take: None,
+            ..source.clone()
+        });
+        Ok(id)
+    }
+
     /// Move a track to a gap between rows without changing its routing or timeline positions.
     pub fn reorder_track(&mut self, id: Uuid, slot: usize) -> Result<()> {
         ensure!(

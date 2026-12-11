@@ -1,7 +1,8 @@
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
     [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/arrangement-edits-' + [Guid]::NewGuid())),
-    [switch]$TrackTools
+    [switch]$TrackTools,
+    [switch]$ClipClipboard
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -80,7 +81,7 @@ try {
     $writer.Write([byte[]]::new($bytes))
 } finally { $writer.Dispose() }
 
-$clipboard = if ($TrackTools) { [Windows.Forms.Clipboard]::GetDataObject() }
+$clipboard = if ($TrackTools -or $ClipClipboard) { [Windows.Forms.Clipboard]::GetDataObject() }
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press 'New project'
@@ -107,8 +108,66 @@ try {
     $origin = [Drawing.Point]::new($x, $leadY)
     $sameTime = [Drawing.Point]::new($x, $audioY)
 
+    if ($ClipClipboard) {
+        Move-Pointer $origin
+        Send-Shortcut '^c'
+        $null = Wait-Node -Window OpenLab -Name 'Clip copied'
+        Move-Pointer $sameTime
+        Move-Pointer ([Drawing.Point]::new([int]($ruler.Left + 3 * 48 * $scale + 1), [int]($ruler.Top + $ruler.Height / 2)))
+        Send-Shortcut '^v'
+        $null = Wait-Node -Window OpenLab -Name 'Clip pasted'
+        $keyboard = Save-Manifest
+        $pastedClip = $keyboard.tracks[1].clips[0]
+        if ($keyboard.tracks[0].clips.Count -ne 1 -or $keyboard.tracks[1].clips.Count -ne 1 -or
+            $pastedClip.id -eq $clip.id -or $pastedClip.asset -ne $clip.asset -or
+            [Math]::Abs($pastedClip.start / $keyboard.sample_rate - 3) -gt 0.05) {
+            throw 'Keyboard paste did not place a new clip at the playhead on Audio 2'
+        }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        if ((Save-Manifest).tracks[1].clips.Count -ne 0) { throw 'Undo did not remove the pasted clip' }
+        Send-Shortcut '^+z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit redone'
+        if ((Save-Manifest).tracks[1].clips[0].id -ne $pastedClip.id) { throw 'Redo did not restore the pasted clip' }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+
+        Move-Pointer $origin -Secondary
+        Press 'Copy clip'
+        $null = Wait-Node -Window OpenLab -Name 'Clip copied'
+        Move-Pointer ([Drawing.Point]::new([int]($ruler.Left + 5 * 48 * $scale + 1), $audioY)) -Secondary
+        Press 'Paste clip here'
+        $null = Wait-Node -Window OpenLab -Name 'Clip pasted'
+        $context = Save-Manifest
+        $pastedClip = $context.tracks[1].clips[0]
+        if ($context.tracks[1].clips.Count -ne 1 -or $pastedClip.asset -ne $clip.asset -or
+            [Math]::Abs($pastedClip.start / $context.sample_rate - 5) -gt 0.05) {
+            throw 'Context paste used the playhead instead of the clicked lane position'
+        }
+        $header = (Wait-Node -Window OpenLab -Name 'Audio 2').Current.BoundingRectangle
+        Move-Pointer ([Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2))) -Secondary
+        Press 'Duplicate track'
+        $null = Wait-Node -Window OpenLab -Name 'Track duplicated'
+        $duplicated = Save-Manifest
+        $copy = $duplicated.tracks[2]
+        if ($duplicated.tracks.Count -ne 4 -or $copy.name -ne 'Audio 2 copy' -or $copy.id -eq $destination -or
+            $copy.clips[0].id -eq $pastedClip.id -or $copy.clips[0].asset -ne $clip.asset -or
+            $copy.clips[0].start -ne $pastedClip.start -or [Windows.Forms.Clipboard]::GetText() -notlike 'OpenLab clip *') {
+            throw 'Header duplication did not preserve timing and media, or it replaced the clip clipboard'
+        }
+        Send-Shortcut '^z'
+        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        if ((Save-Manifest).tracks.Count -ne 3) { throw 'Undo did not remove the duplicate track' }
+        Send-Shortcut '^z'
+        $restored = Save-Manifest
+        if ($restored.tracks[1].clips.Count -ne 0 -or $restored.tracks[0].clips[0].id -ne $clip.id) {
+            throw 'The clipboard edits did not undo independently'
+        }
+    }
+
+    $beforeInvalidDrop = (Save-Manifest).revision
     Move-Pointer $origin ([Drawing.Point]::new($x, $busY))
-    if ((Save-Manifest).revision -ne $original.revision) { throw 'Dropping audio onto a bus changed the project' }
+    if ((Save-Manifest).revision -ne $beforeInvalidDrop) { throw 'Dropping audio onto a bus changed the project' }
 
     Move-Pointer $origin ([Drawing.Point]::new(($x + [int](48 * $scale)), $audioY))
     $moved = Save-Manifest
@@ -211,7 +270,7 @@ try {
     throw
 } finally {
     Stop-App
-    if ($TrackTools -and [Windows.Forms.Clipboard]::GetText().StartsWith('OpenLab track ')) {
+    if (($TrackTools -or $ClipClipboard) -and [Windows.Forms.Clipboard]::GetText() -match '^OpenLab (track|clip) ') {
         if ($clipboard) { [Windows.Forms.Clipboard]::SetDataObject($clipboard, $true) }
         else { [Windows.Forms.Clipboard]::Clear() }
     }
