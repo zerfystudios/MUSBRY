@@ -29,7 +29,7 @@ pub use pitch::{
 };
 
 use anyhow::{Context, Result};
-use cpal::traits::{DeviceTrait, HostTrait};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 pub use mix::{ExportReport, export_wav, export_wav_with_gain};
 use openlab_project::Timeline;
 use std::{
@@ -68,6 +68,7 @@ pub struct Report {
     pub callbacks: u64,
     pub min_block: u64,
     pub max_block: u64,
+    pub period_frames: u32,
     pub first_frame_ns: u64,
     pub first_callback_ns: u64,
     pub path: PathBuf,
@@ -82,11 +83,17 @@ struct StreamStats {
     callbacks: AtomicU64,
     min_block: AtomicU64,
     max_block: AtomicU64,
+    period_frames: std::sync::atomic::AtomicU32,
     first_frame_ns: AtomicU64,
     first_callback_ns: AtomicU64,
 }
 
 impl StreamStats {
+    fn set_period(&self, stream: &cpal::Stream) {
+        self.period_frames
+            .store(stream.buffer_size().unwrap_or(0), Relaxed);
+    }
+
     fn publish_levels(&self, levels: [f32; 2]) {
         for (slot, value) in self.live_peaks.iter().zip(levels) {
             slot.fetch_max(value.to_bits(), Relaxed);
@@ -116,6 +123,7 @@ impl StreamStats {
             callbacks: self.callbacks.load(Relaxed),
             min_block: self.min_block.load(Relaxed),
             max_block: self.max_block.load(Relaxed),
+            period_frames: self.period_frames.load(Relaxed),
             first_frame_ns: self.first_frame_ns.load(Relaxed),
             first_callback_ns: self.first_callback_ns.load(Relaxed),
             path,

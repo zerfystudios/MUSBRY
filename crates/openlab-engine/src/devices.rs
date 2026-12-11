@@ -14,6 +14,20 @@ pub struct AudioRouting {
     pub output_id: Option<String>,
     /// One-based physical input. None preserves the first stereo pair (mono on a mono device).
     pub mono_channel: Option<u16>,
+    /// Requested frames per native stream period. One requests the driver minimum.
+    pub input_buffer: Option<u32>,
+    pub output_buffer: Option<u32>,
+}
+
+pub(super) fn stream_config(
+    spec: &cpal::SupportedStreamConfig,
+    frames: Option<u32>,
+) -> cpal::StreamConfig {
+    let mut config = spec.config();
+    if let Some(frames) = frames.filter(|n| (1..=4096).contains(n)) {
+        config.buffer_size = cpal::BufferSize::Fixed(frames);
+    }
+    config
 }
 
 pub struct Endpoint {
@@ -22,6 +36,7 @@ pub struct Endpoint {
     pub channels: u16,
     pub rate: u32,
     pub is_default: bool,
+    pub buffer_range: Option<(u32, u32)>,
 }
 
 pub struct AudioEndpoints {
@@ -66,6 +81,10 @@ fn endpoints(
                 name: name(&d),
                 channels: spec.channels(),
                 rate: spec.sample_rate(),
+                buffer_range: match *spec.buffer_size() {
+                    cpal::SupportedBufferSize::Range { min, max } => Some((min, max)),
+                    cpal::SupportedBufferSize::Unknown => None,
+                },
             })
         })
         .collect()
@@ -232,7 +251,7 @@ mod tests {
         let routing = AudioRouting {
             input_id: missing.clone(),
             output_id: missing,
-            mono_channel: None,
+            ..Default::default()
         };
         for (source, kind) in [(Input::Default, "input"), (Input::OutputLoopback, "output")] {
             let error = routing.format(source).unwrap_err();

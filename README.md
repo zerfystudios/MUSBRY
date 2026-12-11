@@ -48,6 +48,8 @@ The first WAV you import estimates the project BPM and musical key. You can edit
 
 Open **Audio settings** on the home screen or with the transport stopped. Pick a recording input and playback output, or leave either on **Windows default**. For a mic plugged into input 2 of an interface, choose **Mono · channel 2** and click **Apply devices**. This routes that channel to Live OpenTune and records a dry mono WAV. **Automatic** records the first stereo pair on multichannel devices and monitors its first channel. OpenLab remembers these choices on this computer. After reconnecting an interface, use **Refresh devices**.
 
+For low-latency monitoring, set **Input buffer** and **Output buffer** to **Lowest available**, apply the settings, and turn on **Live OpenTune**. The status bar shows the active device periods in frames and milliseconds. If you hear clicks or interruptions, try a larger period or **Automatic**. Windows drivers determine which periods are available. Live OpenTune adds about 9.5 ms of DSP delay, with additional time from the device and audio queues. [Audio validation](docs/m1-validation.md)
+
 New projects start at the selected output's rate, with a 48 kHz fallback for offline work. Import mono or stereo WAVs from 8 to 192 kHz, including 44.1 kHz and 32 kHz. OpenLab makes a project-rate copy and preserves the original file. Recording and playback also convert between project and device rates within that range. Captured takes stay anchored to where recording started. Import, freeze and offline rendering require stopped transport. After an interrupted session, the app can open a newer autosave for review and offer a **Recover take** button for readable recordings outside the manifest.
 
 ## Edit, mix, and play instruments

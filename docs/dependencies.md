@@ -18,6 +18,8 @@ OpenLab's proposed core license is AGPL-3.0-or-later. Final selection and any co
 
 ## M1 additions
 
+OpenLab pins a local copy of CPAL 0.18.1 for a scoped WASAPI change. Explicit period requests use the device's mix format and `IAudioClient3`. If the driver rejects the request, OpenLab reopens the stream with the legacy default. Default streams and diagnostic loopback retain the upstream path. Preview packaging includes the upstream Apache-2.0 license and the provenance notice. [Microsoft low-latency audio](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/low-latency-audio)
+
 | Dependency | Use |
 | --- | --- |
 | Serde 1.0.229, serde_json 1.0.154 | Versioned, validated, size-limited JSON manifests. [Serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json). |

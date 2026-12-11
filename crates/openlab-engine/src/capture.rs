@@ -1,7 +1,7 @@
 use super::*;
 use anyhow::{bail, ensure};
 use cpal::{FromSample, SizedSample, traits::StreamTrait};
-use devices::CaptureChannels;
+use devices::{CaptureChannels, stream_config};
 use live::RecordClock;
 use monitor::MonitorSend;
 use openlab_core::MAX_TIMELINE_FRAMES;
@@ -26,6 +26,10 @@ pub(super) fn record(
     route: Route,
 ) -> Result<Report> {
     let (device, spec) = route.routing.device(options.input)?;
+    let buffer = match options.input {
+        Input::Default => route.routing.input_buffer,
+        Input::OutputLoopback => None,
+    };
     let mut format = spec.config();
     let channels = CaptureChannels::new(format.channels, route.routing.mono_channel)?;
     format.channels = channels.count();
@@ -40,6 +44,7 @@ pub(super) fn record(
     );
     let length = CaptureLength {
         channels,
+        buffer,
         input_frames: (target as u64 * u64::from(native_rate))
             .div_ceil(u64::from(format.sample_rate)),
         file_frames: target as u64,
@@ -50,6 +55,7 @@ pub(super) fn record(
         .transpose()?;
     let (producer, mut consumer) = RingBuffer::new(native_rate as usize);
     let stream = open_input(&device, &spec, Some(producer), length, &stats, &stop, route)?;
+    stats.set_period(&stream);
     let mut output = CaptureFile {
         writer: RecordingWav::create(&path, format.sample_rate, format.channels)?,
         converter,
@@ -111,6 +117,7 @@ pub(super) fn record(
 #[derive(Clone, Copy)]
 struct CaptureLength {
     channels: CaptureChannels,
+    buffer: Option<u32>,
     input_frames: u64,
     file_frames: u64,
     file_rate: u32,
@@ -179,17 +186,19 @@ pub(super) fn open_monitor_input(
     device: &cpal::Device,
     spec: &cpal::SupportedStreamConfig,
     channels: CaptureChannels,
+    buffer: Option<u32>,
     monitor: MonitorSend,
     stats: &Arc<StreamStats>,
     stop: &Arc<AtomicBool>,
 ) -> Result<cpal::Stream> {
     let length = CaptureLength {
         channels,
+        buffer,
         input_frames: u64::MAX,
         file_frames: u64::MAX,
         file_rate: spec.sample_rate(),
     };
-    open_input(
+    let stream = open_input(
         device,
         spec,
         None,
@@ -201,7 +210,9 @@ pub(super) fn open_monitor_input(
             clock: None,
             monitor: Some(monitor),
         },
-    )
+    )?;
+    stats.set_period(&stream);
+    Ok(stream)
 }
 
 fn open_input(
@@ -213,20 +224,36 @@ fn open_input(
     stop: &Arc<AtomicBool>,
     route: Route,
 ) -> Result<cpal::Stream> {
+    let monitor_control = route
+        .monitor
+        .as_ref()
+        .map(|monitor| Arc::clone(&monitor.control));
     macro_rules! stream {
         ($sample:ty) => {
-            input_stream::<$sample>(device, spec.config(), producer, length, stats, stop, route)
+            input_stream::<$sample>(
+                device,
+                stream_config(spec, length.buffer),
+                producer,
+                length,
+                stats,
+                stop,
+                route,
+            )
         };
     }
     use cpal::SampleFormat::*;
-    match spec.sample_format() {
+    let stream = match spec.sample_format() {
         F32 => stream!(f32),
         I16 => stream!(i16),
         I24 => stream!(cpal::I24),
         I32 => stream!(i32),
         U8 => stream!(u8),
         format => bail!("Unsupported capture sample format {format}"),
+    }?;
+    if let Some(control) = monitor_control {
+        control.set_input_period(&stream);
     }
+    Ok(stream)
 }
 
 fn input_stream<T: SizedSample>(

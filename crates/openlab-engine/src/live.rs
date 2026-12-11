@@ -233,7 +233,7 @@ fn run(
     monitor: Option<MonitorReceive>,
 ) -> Result<Report> {
     let (device, spec) = routing.device(Input::OutputLoopback)?;
-    let config = spec.config();
+    let config = devices::stream_config(&spec, routing.output_buffer);
     let rate = mix.timeline.sample_rate;
     let device_rate = config.sample_rate;
     let mut at = control.position.load(Relaxed).min(MAX_TIMELINE_FRAMES - 1);
@@ -265,9 +265,11 @@ fn run(
     if stop.load(Relaxed) {
         return Ok(stats.report(name(&device), &config, path));
     }
+    let monitor_control = monitor.as_ref().map(|receive| Arc::clone(&receive.control));
     let stream = open_output(
         &device,
-        &spec,
+        config,
+        spec.sample_format(),
         Feed {
             queue: consumer,
             control: Arc::clone(&control),
@@ -277,6 +279,10 @@ fn run(
             monitor: monitor.map(|pipe| pipe.at_rate(device_rate)),
         },
     )?;
+    if let Some(control) = monitor_control {
+        control.set_output_period(&stream, device_rate);
+    }
+    stats.set_period(&stream);
     stream.play()?;
     let mut last_progress = Instant::now();
     let mut last_callback = 0;

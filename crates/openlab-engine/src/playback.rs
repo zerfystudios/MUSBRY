@@ -79,7 +79,7 @@ pub(super) fn play(
     let (mut producer, consumer) = RingBuffer::new((device_rate as usize / 4).max(2 * BLOCK));
     let drain_ns = Arc::new(AtomicU64::new(0));
     let underrun = Arc::new(AtomicBool::new(false));
-    let config = spec.config();
+    let config = devices::stream_config(&spec, routing.output_buffer);
     let source = OutputFeed {
         consumer,
         length: resampled_frames(mixer.length(), mixer.rate, device_rate),
@@ -89,7 +89,8 @@ pub(super) fn play(
     };
     let mut output = RateBuffer::new(mixer.rate, device_rate)?;
     refill(&mut mixer, &mut producer, &mut output, gain)?;
-    let stream = open_output(&device, &spec, source)?;
+    let stream = open_output(&device, config, spec.sample_format(), source)?;
+    stats.set_period(&stream);
     stream.play()?;
 
     let mut last_progress = Instant::now();
@@ -220,16 +221,17 @@ struct OutputFeed {
 
 pub(super) fn open_output(
     device: &cpal::Device,
-    spec: &cpal::SupportedStreamConfig,
+    config: cpal::StreamConfig,
+    format: cpal::SampleFormat,
     feed: impl OutputSource,
 ) -> Result<cpal::Stream> {
     macro_rules! stream {
         ($sample:ty) => {
-            output_stream::<$sample, _>(device, spec.config(), feed)
+            output_stream::<$sample, _>(device, config, feed)
         };
     }
     use cpal::SampleFormat::*;
-    match spec.sample_format() {
+    match format {
         F32 => stream!(f32),
         I16 => stream!(i16),
         I24 => stream!(cpal::I24),

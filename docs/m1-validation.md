@@ -21,6 +21,12 @@ The Audio settings regression exercised a named AT2020USB+ input and headphone o
 
 A separate right-channel chirp played on the explicitly selected Steam Streaming Speakers endpoint. WASAPI render loopback from channel 2 produced a mono WAV with normalized correlation 1.0000. Automated checks also cover absent endpoint IDs and out-of-range input channels. Physical round-trip latency and long-session drift remain open.
 
+### Shared-mode buffer controls
+
+The AT2020USB+ input and headphone output each advertised a single 480-frame period at 48 kHz. Automatic and Lowest available measured the same callback period. The Realtek and Steam Streaming pairs and the tested AMD HDMI output also reported 480 frames. Lowest available opened through the native shared engine API. A device that advertises sub-480-frame periods is still needed to validate smaller blocks on hardware. Physical round-trip timing also includes device conversion, queueing and the tuning DSP.
+
+The native studio smoke test verified that both buffer choices survived a restart, Cancel discarded a draft change, and the 480-frame periods carried over from preview to recording. The mic produced a dry mono WAV at the project's 44.1 kHz rate while playing the resampled 32 kHz backing track.
+
 ```powershell
 powershell.exe -NoProfile -STA -File tests/smoke-studio.ps1
 powershell.exe -NoProfile -File tests/measure-startup.ps1 -Studio
@@ -34,7 +40,7 @@ Three fresh OpenGL studio launches reached the accessible Ready state in 226.4, 
 
 ## Open gates
 
-- Projects use one rate and can convert supported WAVs and device streams. Buffer-size configuration, conversion-quality review and calibrated overdub alignment remain open.
+- Projects use one rate and can convert supported WAVs and device streams. Conversion-quality review and calibrated overdub alignment remain open.
 - Take-lane comping, region selection, crossfades and sample-detail waveforms remain on the [development checklist](milestones.md).
 - Recovery has one edit snapshot and can adopt readable unattached recordings. A crash can lose samples after the last successful WAV checkpoint. Full version history, disk-full and unplug fault tests, and broader recovery validation are pending.
 - Cabled interface loopback, low-buffer operation, ASIO, sustained two-hour recording and the 30-minute reference workload remain open. G1 and G2 stay open.

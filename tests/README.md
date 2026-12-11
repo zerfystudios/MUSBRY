@@ -34,6 +34,8 @@ Pass the Windows endpoint names as `-InputDevice '…' -OutputDevice '…' -Mono
 
 To check the signal at a specific stereo output, set `$env:OPENLAB_TEST_OUTPUT` to its endpoint name and run `cargo test --release --locked -p openlab-engine --lib selected_output_loopback -- --ignored --nocapture`. This plays a quiet chirp on the right channel and correlates it against a mono WAV recorded through WASAPI render loopback.
 
+Pass `-OpenTune -LowBuffers` to verify the buffer preferences survive a restart and the negotiated periods carry over from preview to recording. Run `cargo test --release --locked -p openlab-engine --lib monitor_device_periods -- --ignored --nocapture` for a muted microphone and output probe that compares Automatic with Lowest available. Optionally set `OPENLAB_TEST_INPUT` and `OPENLAB_TEST_OUTPUT` to named endpoints and set `OPENLAB_TEST_REQUIRE_LOWER` to require that at least one endpoint actually delivers shorter callbacks.
+
 ## FX rack
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-fx.ps1 -Screenshot` on Windows. The test applies Laroi Preset, checks bypass and undo, exports and reloads the preset, and renders a wet WAV with its tail. Pass `-PresetName midwxst` to run the same checks with the 31% mix, 21% size and 10% tone Room Reverb settings.

@@ -1964,6 +1964,10 @@ impl eframe::App for Studio {
                         action = Some(Action::Recover);
                     }
                 });
+                if let Some(live) = live_monitor.filter(|status| self.monitor_enabled && status.ready) {
+                    ui.small(crate::audio_settings::live_buffers(live))
+                        .on_hover_text("Device periods. Live OpenTune processing and hardware add their own delay.");
+                }
             });
         if let Some(project) = &mut self.project
             && let Some(dock) = self.dock
@@ -2210,7 +2214,11 @@ impl eframe::App for Studio {
         {
             self.fail(error);
         }
-        if let Some(decision) = self.audio_panel.as_mut().and_then(|panel| panel.show(ctx)) {
+        if let Some(decision) = self
+            .audio_panel
+            .as_mut()
+            .and_then(|panel| panel.show(ctx, live_monitor))
+        {
             self.audio_panel = None;
             if let crate::audio_settings::Decision::Apply(routing) = decision {
                 if routing != self.routing {

@@ -6,7 +6,8 @@ param(
     [string]$InputDevice,
     [string]$OutputDevice,
     [int]$MonoChannel = 1,
-    [switch]$OpenTune
+    [switch]$OpenTune,
+    [switch]$LowBuffers
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
@@ -18,6 +19,7 @@ $manifest = Join-Path $project 'Project.openlab'
 $source = Join-Path $dir 'Backing.wav'
 $recordingStatus = if ($InputDevice) { 'Recording from the selected audio input' } else { 'Recording from the Windows default input' }
 if ([bool]$InputDevice -ne [bool]$OutputDevice) { throw 'Supply both InputDevice and OutputDevice to test explicit routing' }
+if ($LowBuffers -and !$OpenTune) { throw 'Use OpenTune with LowBuffers to verify live device periods' }
 
 Add-Type @'
 using System;
@@ -118,26 +120,40 @@ function Enable-TestMonitoring {
 Write-Host 'This check plays a generated backing tone and briefly records from the configured input.'
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
-    if ($InputDevice) {
+    if ($InputDevice -or $LowBuffers) {
         Press 'Audio settings'
         Press 'Refresh devices'
-        Select-AudioChoice 'Recording input' $InputDevice
-        Select-AudioChoice 'Recording channels' "Mono $([char]0xb7) channel $MonoChannel"
-        Select-AudioChoice 'Playback output' $OutputDevice
+        $choices = @{}
+        if ($InputDevice) {
+            $choices['Recording input'] = $InputDevice
+            $choices['Recording channels'] = "Mono $([char]0xb7) channel $MonoChannel"
+            $choices['Playback output'] = $OutputDevice
+            Select-AudioChoice 'Recording input' $choices['Recording input']
+            Select-AudioChoice 'Recording channels' $choices['Recording channels']
+            Select-AudioChoice 'Playback output' $choices['Playback output']
+        }
+        if ($LowBuffers) {
+            foreach ($label in @('Input buffer', 'Output buffer')) {
+                $choices[$label] = 'Lowest available'
+                Select-AudioChoice $label $choices[$label]
+            }
+        }
         Press 'Apply devices'
         $null = Wait-Node -Window OpenLab -Name 'Audio settings saved'
         $savedPath = Join-Path $env:OPENLAB_PREFERENCES_DIR 'audio-devices.json'
         $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
-        if (!$saved.input_id -or !$saved.output_id -or $saved.mono_channel -ne $MonoChannel) { throw 'Explicit routing was not saved' }
+        if ($InputDevice -and (!$saved.input_id -or !$saved.output_id -or $saved.mono_channel -ne $MonoChannel)) { throw 'Explicit routing was not saved' }
+        if ($LowBuffers -and ($saved.input_buffer -ne 1 -or $saved.output_buffer -ne 1)) { throw 'Lowest buffers were not saved' }
         Stop-App
         $script:app = Start-Process -FilePath $exe -PassThru
         Press 'Audio settings'
-        foreach ($entry in @(@('Recording input', $InputDevice), @('Playback output', $OutputDevice), @('Recording channels', "Mono $([char]0xb7) channel $MonoChannel"))) {
-            $combo = Wait-Node -Window OpenLab -Name $entry[0] -ControlType ([System.Windows.Automation.ControlType]::ComboBox)
+        foreach ($entry in $choices.GetEnumerator()) {
+            $combo = Wait-Node -Window OpenLab -Name $entry.Key -ControlType ([System.Windows.Automation.ControlType]::ComboBox)
             $value = $combo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-            if ($value.Current.Value -ne $entry[1]) { throw "Restart lost the selection for $($entry[0])" }
+            if ($value.Current.Value -ne $entry.Value) { throw "Restart lost the selection for $($entry.Key)" }
         }
-        Select-AudioChoice 'Recording input' 'Windows default'
+        if ($InputDevice) { Select-AudioChoice 'Recording input' 'Windows default' }
+        if ($LowBuffers) { Select-AudioChoice 'Input buffer' 'Automatic' }
         Press 'Cancel'
     }
     Press 'New project'
@@ -219,6 +235,11 @@ try {
         $before = @(Get-ChildItem -LiteralPath $media -Filter '*.wav').Count
         Enable-TestMonitoring
         $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active'
+        if ($LowBuffers) {
+            $previewBuffers = (Wait-Node -Window OpenLab -Name 'Live buffers' -Prefix).Current.Name
+            if ($previewBuffers -match 'unavailable') { throw "Preview reported $previewBuffers" }
+            Write-Output "Preview $previewBuffers"
+        }
         Set-MonitorCorrection 36
         if (@(Get-ChildItem -LiteralPath $media -Filter '*.wav').Count -ne $before) {
             throw 'Monitoring before Record created an audio file'
@@ -228,6 +249,11 @@ try {
     $null = Wait-Node -Window OpenLab -Name $recordingStatus
     if ($OpenTune) {
         $null = Wait-Node -Window OpenLab -Name '36% live correction'
+        if ($LowBuffers) {
+            $recordBuffers = (Wait-Node -Window OpenLab -Name 'Live buffers' -Prefix).Current.Name
+            if ($recordBuffers -ne $previewBuffers) { throw "Record changed the device periods. Preview: $previewBuffers. Record: $recordBuffers" }
+            Write-Output "Record $recordBuffers"
+        }
         Set-MonitorCorrection 0
         Set-MonitorCorrection 83
     }

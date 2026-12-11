@@ -21,7 +21,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not resolve locked dependency graph' }
     } finally { Pop-Location }
     $licenses = New-Item -ItemType Directory -Path (Join-Path $stage 'third-party')
-    $index = foreach ($pkg in $graph.packages | Where-Object source | Sort-Object name,version) {
+    $index = foreach ($pkg in $graph.packages | Where-Object { $_.source -or $_.name -eq 'cpal' } | Sort-Object name,version) {
         $key = "$($pkg.name)-$($pkg.version)"
         $files = @(Get-ChildItem -LiteralPath (Split-Path -Parent $pkg.manifest_path) -File | Where-Object { $_.Name -match '^(LICEN[SC]E|COPYING|NOTICE)([.-]|$)' })
         if ($files.Count) {

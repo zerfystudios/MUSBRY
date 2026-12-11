@@ -26,7 +26,8 @@
 - [x] Verify the release build through the accessible studio controls and document the result.
 - [x] Convert imported WAVs, playback and recording between supported project and device rates.
 - [x] Select and remember independent WASAPI recording and playback devices. Route a chosen mono input to the dry take and Live OpenTune, or capture the first pair.
-- [ ] Independently audit conversion quality, add buffer and latency configuration, and calibrate simultaneous playback/capture on reference hardware.
+- [x] Configure independent Windows shared-mode input and output buffer periods and show the active periods during Live OpenTune.
+- [ ] Independently audit conversion quality, measure physical round-trip latency with a low-buffer-capable interface, and calibrate simultaneous playback/capture on reference hardware.
 - [x] Build regenerable background waveform overviews and migrate schema 1 and 2 projects to schema 3.
 - [ ] Add multiresolution sample-detail waveforms, longer fault and recovery runs and the backup policy.
 - [x] Open a two-hour 48 kHz WAV and verify a tail seek and frame-accurate export across save/reopen.

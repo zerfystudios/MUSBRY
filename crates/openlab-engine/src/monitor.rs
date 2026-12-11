@@ -1,7 +1,7 @@
 use crate::{
     AudioRouting, Input, Operation, Report, STALL, Scale, StreamStats, TuneSettings, WORKER_POLL,
     capture,
-    devices::CaptureChannels,
+    devices::{CaptureChannels, stream_config},
     finite_sample, melody, name,
     playback::{OutputSource, open_output, write_frame},
 };
@@ -20,9 +20,89 @@ use std::{path::PathBuf, thread, time::Instant};
 const MIN_HZ: f64 = 70.;
 const DELAY_MS: f64 = 9.5;
 
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "uses a local input and output for a silent monitor probe"]
+fn monitor_device_periods() -> Result<()> {
+    use crate::AudioEndpoints;
+    use anyhow::Context;
+    use std::time::Duration;
+
+    let devices = AudioEndpoints::scan()?;
+    let id = |key, devices: &[crate::Endpoint]| -> Result<Option<String>> {
+        let Ok(name) = std::env::var(key) else {
+            return Ok(None);
+        };
+        let endpoint = devices
+            .iter()
+            .find(|d| d.name == name)
+            .with_context(|| format!("Endpoint {name} is unavailable"))?;
+        Ok(Some(endpoint.id.clone()))
+    };
+    let mut route = AudioRouting {
+        input_id: id("OPENLAB_TEST_INPUT", &devices.inputs)?,
+        output_id: id("OPENLAB_TEST_OUTPUT", &devices.outputs)?,
+        ..Default::default()
+    };
+    let mut measured = Vec::new();
+    for request in [None, Some(1)] {
+        route.input_buffer = request;
+        route.output_buffer = request;
+        let monitor = route.monitor_input(
+            TuneSettings {
+                root: 0,
+                scale: Scale::Chromatic,
+                amount: 1.,
+                retune_ms: 0.,
+                preserve_formants: true,
+            },
+            0.,
+        )?;
+        let start = Instant::now();
+        while !monitor.status().ready && !monitor.is_finished() && start.elapsed() < STALL {
+            thread::sleep(WORKER_POLL);
+        }
+        thread::sleep(Duration::from_millis(300));
+        let status = monitor.status();
+        let input_block = monitor.control.input_block.load(Relaxed);
+        monitor.operation.stop();
+        let output = monitor.operation.wait()?;
+        ensure!(
+            status.ready && status.input_period > 0 && status.output_period > 0,
+            "Native monitor did not start"
+        );
+        println!(
+            "{request:?}: input period {} at {} Hz, observed {input_block} frames. Output period {} at {} Hz, observed {}–{} frames",
+            status.input_period,
+            status.input_rate,
+            status.output_period,
+            status.output_rate,
+            output.min_block,
+            output.max_block
+        );
+        measured.push((status, input_block, output.min_block));
+    }
+    let (auto, auto_input, auto_output) = measured[0];
+    let (low, low_input, low_output) = measured[1];
+    ensure!(
+        low.input_period <= auto.input_period && low.output_period <= auto.output_period,
+        "The lowest profile increased a device period"
+    );
+    if std::env::var_os("OPENLAB_TEST_REQUIRE_LOWER").is_some() {
+        ensure!(
+            low_input < auto_input || low_output < auto_output,
+            "The tested endpoints did not deliver shorter callbacks"
+        );
+    }
+    Ok(())
+}
+
 pub(super) struct MonitorControl {
     rate: AtomicU32,
     input_block: AtomicU32,
+    input_period: AtomicU32,
+    output_period: AtomicU32,
+    output_rate: AtomicU32,
     gain: AtomicU32,
     key: AtomicU32,
     amount: AtomicU32,
@@ -33,6 +113,17 @@ pub(super) struct MonitorControl {
 }
 
 impl MonitorControl {
+    pub fn set_input_period(&self, stream: &cpal::Stream) {
+        self.input_period
+            .store(stream.buffer_size().unwrap_or(0), Relaxed);
+    }
+
+    pub fn set_output_period(&self, stream: &cpal::Stream, rate: u32) {
+        self.output_period
+            .store(stream.buffer_size().unwrap_or(0), Relaxed);
+        self.output_rate.store(rate, Relaxed);
+    }
+
     pub fn set_gain(&self, gain: f32) {
         self.gain
             .store(finite_sample(gain).clamp(0., 1.).to_bits(), Relaxed);
@@ -75,6 +166,10 @@ impl MonitorControl {
         MonitorStatus {
             ready: self.ready.load(Acquire),
             amount: f32::from_bits(self.applied_amount.load(Relaxed)),
+            input_period: self.input_period.load(Relaxed),
+            output_period: self.output_period.load(Relaxed),
+            input_rate: self.rate.load(Relaxed),
+            output_rate: self.output_rate.load(Relaxed),
         }
     }
 }
@@ -83,6 +178,10 @@ impl MonitorControl {
 pub struct MonitorStatus {
     pub ready: bool,
     pub amount: f32,
+    pub input_period: u32,
+    pub output_period: u32,
+    pub input_rate: u32,
+    pub output_rate: u32,
 }
 
 /// A microphone return that can run before a take. It opens audio streams without a file writer.
@@ -136,16 +235,28 @@ fn preview(
     let channels = CaptureChannels::new(input_spec.channels(), routing.mono_channel)?;
     let (output, output_spec) = routing.device(Input::OutputLoopback)?;
     let input_stats = Arc::new(StreamStats::default());
-    let input_stream =
-        capture::open_monitor_input(&input, &input_spec, channels, send, &input_stats, stop)?;
+    let input_stream = capture::open_monitor_input(
+        &input,
+        &input_spec,
+        channels,
+        routing.input_buffer,
+        send,
+        &input_stats,
+        stop,
+    )?;
+    let control = Arc::clone(&receive.control);
+    let config = stream_config(&output_spec, routing.output_buffer);
     let output_stream = open_output(
         &output,
-        &output_spec,
+        config,
+        output_spec.sample_format(),
         PreviewFeed {
             monitor: receive.at_rate(output_spec.sample_rate()),
             stats: Arc::clone(&stats),
         },
     )?;
+    control.set_output_period(&output_stream, config.sample_rate);
+    stats.set_period(&output_stream);
     if !stop.load(Relaxed) {
         input_stream.play()?;
         output_stream.play()?;
@@ -169,7 +280,7 @@ fn preview(
         );
         thread::sleep(WORKER_POLL);
     }
-    Ok(stats.report(name(&output), &output_spec.config(), PathBuf::new()))
+    Ok(stats.report(name(&output), &config, PathBuf::new()))
 }
 
 struct PreviewFeed {
@@ -232,7 +343,7 @@ impl MonitorSend {
 
 pub(super) struct MonitorReceive {
     queue: Consumer<f32>,
-    control: Arc<MonitorControl>,
+    pub control: Arc<MonitorControl>,
 }
 
 pub(super) fn channel(tuning: TuneSettings, gain: f32) -> (MonitorSend, MonitorReceive) {
@@ -242,6 +353,9 @@ pub(super) fn channel(tuning: TuneSettings, gain: f32) -> (MonitorSend, MonitorR
     let control = Arc::new(MonitorControl {
         rate: AtomicU32::new(0),
         input_block: AtomicU32::new(0),
+        input_period: AtomicU32::new(0),
+        output_period: AtomicU32::new(0),
+        output_rate: AtomicU32::new(0),
         gain: AtomicU32::new(0),
         key: AtomicU32::new(0),
         amount: AtomicU32::new(0),

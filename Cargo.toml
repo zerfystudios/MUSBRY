@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/openlab-app", "crates/openlab-core", "crates/openlab-dsp", "crates/openlab-engine", "crates/openlab-host", "crates/openlab-midi", "crates/openlab-project", "crates/openlab-testkit"]
+exclude = ["vendor/cpal"]
+
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }
 
 [workspace.package]
 version = "0.0.1"
