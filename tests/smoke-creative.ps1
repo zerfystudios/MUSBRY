@@ -42,20 +42,23 @@ function Save-Preview([string]$Name) {
     finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
     try { $bitmap.Save((Join-Path $dir "$Name.png"),[Drawing.Imaging.ImageFormat]::Png) } finally { $bitmap.Dispose() }
 }
-function Check-Canvas([string]$Name, [string]$Hex) {
+function Check-Palette([string]$Name, [string[]]$Swatches) {
     if (!$Screenshots) { return }
     Save-Preview $Name
     $bitmap = [Drawing.Bitmap]::new((Join-Path $dir "$Name.png"))
-    $rgb = [Convert]::ToInt32($Hex, 16)
-    $matches = 0
+    $counts = @{}
+    foreach ($hex in $Swatches) { $counts[[Convert]::ToInt32($hex, 16)] = 0 }
     try {
-        for ($y = 40; $y -lt $bitmap.Height; $y += 17) {
+        for ($y = 9; $y -lt $bitmap.Height; $y += 17) {
             for ($x = 40; $x -lt $bitmap.Width; $x += 19) {
-                if (($bitmap.GetPixel($x, $y).ToArgb() -band 0xffffff) -eq $rgb) { $matches++ }
+                $pixel = $bitmap.GetPixel($x, $y).ToArgb() -band 0xffffff
+                if ($counts.ContainsKey($pixel)) { $counts[$pixel]++ }
             }
         }
     } finally { $bitmap.Dispose() }
-    if ($matches -lt 20) { throw "$Name did not render the expected canvas color #$Hex" }
+    foreach ($hex in $Swatches) {
+        if ($counts[[Convert]::ToInt32($hex, 16)] -lt 20) { throw "$Name did not render enough of #$hex" }
+    }
 }
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
@@ -157,13 +160,23 @@ try {
     $null = Wait-Node -Window OpenLab -Name 'Forest theme applied'
     if ((Get-Content (Join-Path $env:OPENLAB_PREFERENCES_DIR 'studio-theme.txt') -Raw) -ne 'Forest') { throw 'Theme preference was not saved' }
     if ($StudioPalettes) {
-        $swatches = [ordered]@{ FruityLab = '1c272d'; ProLab = '222225'; Logistical = '161a25' }
+        # Timeline canvas, top chrome and the first MIDI region.
+        $swatches = [ordered]@{
+            FruityLab = @('30424b','475457','574b63')
+            ProLab = @('b9bdb9','b9bdbf','c9d19e')
+            Logistical = @('2f2f30','aaa9a7','3a639c')
+        }
         foreach ($theme in $swatches.Keys) {
             Press 'Theme'
             Press $theme
             $null = Wait-Node -Window OpenLab -Name "$theme theme applied"
             if ((Get-Content (Join-Path $env:OPENLAB_PREFERENCES_DIR 'studio-theme.txt') -Raw) -ne $theme) { throw "$theme was not saved" }
-            Check-Canvas $theme $swatches[$theme]
+            Check-Palette $theme $swatches[$theme]
+            Press 'Mix console'
+            $null = Wait-Node -Window OpenLab -Name 'Inserts   0'
+            Save-Preview "$theme console"
+            Press 'Arrangement'
+            $null = Wait-Node -Window OpenLab -Name 'Seek on timeline'
         }
     }
 } finally { Stop-App }
@@ -172,7 +185,7 @@ if ($StudioPalettes) {
     try {
         Press 'Night Drive'
         $null = Wait-Node -Window OpenLab -Name 'Project opened'
-        Check-Canvas 'Logistical reopened' '161a25'
+        Check-Palette 'Logistical reopened' $swatches['Logistical']
     } finally { Stop-App }
 }
 Write-Output "Creative studio passed. Artifacts are in $dir"

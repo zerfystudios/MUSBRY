@@ -23,7 +23,7 @@ Choose **Create Night Drive session** on the home screen to save a playable, fou
 - **Mix console** puts track gain, pan, mute, solo, routing and stock inserts together. Move clips, edit MIDI and change stock FX or mixer settings while the arrangement plays. The status bar shows input and backing output peaks while recording. The effects rack can save and recall an ordered stock chain as a local `.olpreset`.
 - **Songbook** stores lyrics, notes and chords in timestamped sections. Clicking a section moves the playhead during editing or playback. Edit history, autosave and text export include your writing.
 - **Mastering** measures the complete project and a local reference WAV. Audition both at matched loudness, or export a stereo WAV with a single gain adjustment based on the measured loudness and peak ceiling. The reference stays separate from your mix.
-- The **Theme** menu has nine built-in palettes, including **FruityLab** with slate and citrus accents, **ProLab** with graphite and aqua accents, and **Logistical** with soft blue and violet. Your choice and up to five recent project paths are kept locally. **Clear list** removes the home screen history.
+- The **Theme** menu has nine built-in palettes. **FruityLab** uses blue-green slate, muted track colors and lime accents. **ProLab** uses silver toolbars, a light gray timeline and colorful regions. **Logistical** uses silver controls over a graphite workspace with blue audio regions. Your choice and up to five recent project paths are kept locally. **Clear list** removes the home screen history.
 
 ## Vocal production and plugin import
 

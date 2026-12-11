@@ -10,7 +10,7 @@ The [M1 studio workflow](../docs/m1-validation.md) tests project persistence, re
 
 Run `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/smoke-creative.ps1 -Screenshots` on a Windows desktop with a stereo audio output at the project rate. This separate test creates its own preferences and project, navigates the native UI, and writes screenshots and audio to its artifact folder. It uses the original starter and a generated 440 Hz input. The existing extended studio test covers actual microphone capture. Run desktop UI checks one at a time.
 
-Pass `-StudioPalettes -Screenshots` to switch among all three studio-inspired palettes, sample their rendered canvas colors and verify the last selected theme after reopening.
+Pass `-StudioPalettes -Screenshots` to switch among the three studio palettes, verify their rendered canvas, toolbar and region colors, capture the mixer and verify the saved theme after reopening.
 
 The optional large-file test runs with `cargo test --locked -p openlab-engine --test long_asset -- --ignored`. Allow at least 700 MB in the test temp directory.
 

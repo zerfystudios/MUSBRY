@@ -1394,6 +1394,7 @@ impl eframe::App for Studio {
             self.applied_theme = Some(self.theme);
         }
         let colors = self.theme.colors();
+        let chrome = colors.chrome();
         if self
             .drum_preview
             .as_ref()
@@ -1563,10 +1564,13 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::top("studio_header")
             .frame(
                 egui::Frame::new()
-                    .fill(colors.surface)
+                    .fill(chrome.map_or(colors.surface, |c| c.fill))
                     .inner_margin(egui::Margin::symmetric(10, 3)),
             )
             .show(ctx, |ui| {
+                if let Some(chrome) = chrome {
+                    chrome.apply(ui);
+                }
                 let (bar, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 37.),
                     egui::Sense::hover(),
@@ -1689,7 +1693,7 @@ impl eframe::App for Studio {
             let has_audio = project.session().end() > 0;
             let rate = project.session().sample_rate;
             egui::TopBottomPanel::top("transport_center")
-                .frame(egui::Frame::new().fill(colors.canvas).inner_margin(egui::Margin::symmetric(10, 5)))
+                .frame(egui::Frame::new().fill(chrome.map_or(colors.canvas, |c| c.fill)).inner_margin(egui::Margin::symmetric(10, 5)))
                 .show(ctx, |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let (bar, _) = ui.allocate_exact_size(
@@ -1701,6 +1705,9 @@ impl eframe::App for Studio {
                     let row = |rect| egui::UiBuilder::new().max_rect(rect)
                         .layout(egui::Layout::left_to_right(egui::Align::Center));
                     ui.scope_builder(row(left), |ui| {
+                        if let Some(chrome) = chrome {
+                            chrome.apply(ui);
+                        }
                         if ui.selectable_label(self.bars, "Bars").clicked() {
                             self.bars = !self.bars;
                         }
@@ -1730,13 +1737,13 @@ impl eframe::App for Studio {
                             ui.ctx().accesskit_node_builder(key_menu.id, |node| node.set_label("Project key"));
                         });
                         if self.bars && left.width() > 235. {
-                            ui.label(RichText::new("4 / 4").monospace().color(MUTED));
+                            ui.label(RichText::new("4 / 4").monospace().color(chrome.map_or(MUTED, |c| c.muted)));
                         }
                     });
                     ui.scope_builder(row(middle), |ui| {
                         use crate::design::TransportIcon::*;
                         let output_active = playing || matches!(self.job, Some(Job::Audition(..)));
-                        egui::Frame::new().fill(colors.surface).corner_radius(10)
+                        egui::Frame::new().fill(colors.transport()).corner_radius(10)
                             .inner_margin(egui::Margin::symmetric(5, 4)).show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     if design::transport(ui, Rewind, !editing_blocked, false) { seek_to = 0; }
@@ -1751,19 +1758,26 @@ impl eframe::App for Studio {
                     ui.scope_builder(
                         egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)),
                         |ui| {
+                            if let Some(chrome) = chrome {
+                                chrome.apply(ui);
+                            }
                             if ui.selectable_label(self.page == Page::Master, "Mastering").clicked() {
                                 self.page = Page::Master;
                             }
                             if right.width() > 160.0 {
                                 ui.label(RichText::new(format!("{:.1} kHz", f64::from(rate) / 1000.0))
-                                    .monospace().color(MUTED));
+                                    .monospace().color(chrome.map_or(MUTED, |c| c.muted)));
                             }
                         }
                     );
                 });
+            let edit_chrome = chrome.filter(|_| self.theme != Theme::Logistical);
             egui::TopBottomPanel::top("transport")
-                .frame(egui::Frame::new().fill(colors.surface).inner_margin(egui::Margin::symmetric(10,4)))
+                .frame(egui::Frame::new().fill(edit_chrome.map_or(colors.surface, |c| c.fill)).inner_margin(egui::Margin::symmetric(10,4)))
                 .show(ctx, |ui| {
+                    if let Some(chrome) = edit_chrome {
+                        chrome.apply(ui);
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.add_enabled_ui(!editing_blocked, |ui| {
                             ui.menu_button("Add track", |ui| {
@@ -1857,7 +1871,7 @@ impl eframe::App for Studio {
                             );
                             ui.ctx().accesskit_node_builder(level.id, |node| node.set_label("Monitor level"));
                             if let Some(live) = live_monitor.filter(|status| status.ready) {
-                                ui.label(RichText::new("Live OpenTune active").color(colors.accent));
+                                ui.label(RichText::new("Live OpenTune active").color(edit_chrome.map_or(colors.accent, |c| c.muted)));
                                 ui.label(format!("{:.0}% live correction", live.amount * 100.));
                             }
                         }
@@ -1957,10 +1971,11 @@ impl eframe::App for Studio {
                             self.meter,
                             102.,
                             if recording { "Input" } else { "Stereo" },
+                            colors.meter_green(),
                         );
                         if matches!(self.job, Some(Job::Record(_, _, Some(_)))) {
                             ui.label(RichText::new("OUTPUT").monospace().size(11.).color(MUTED));
-                            crate::console::meter(ui, self.backing_meter, 102., "Backing");
+                            crate::console::meter(ui, self.backing_meter, 102., "Backing", colors.meter_green());
                         }
                         ui.separator();
                     }
@@ -2116,7 +2131,7 @@ impl eframe::App for Studio {
             self.fail(error);
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(
+            .frame(egui::Frame::new().fill(colors.workspace()).inner_margin(
                 if self.project.is_some() && self.page == Page::Arrange {
                     0.0
                 } else {

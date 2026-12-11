@@ -9,7 +9,7 @@ use openlab_core::Uuid;
 use openlab_project::Project;
 use std::collections::HashSet;
 
-fn segment_color(db: f32, threshold: f32) -> Color32 {
+fn segment_color(db: f32, threshold: f32, green: Color32) -> Color32 {
     if db < threshold {
         Color32::from_rgb(52, 59, 68)
     } else if threshold >= -1. {
@@ -17,10 +17,10 @@ fn segment_color(db: f32, threshold: f32) -> Color32 {
     } else if threshold >= -8. {
         Color32::from_rgb(236, 192, 102)
     } else {
-        Color32::from_rgb(96, 209, 172)
+        green
     }
 }
-pub fn meter(ui: &mut egui::Ui, levels: [f32; 2], width: f32, name: &str) {
+pub fn meter(ui: &mut egui::Ui, levels: [f32; 2], width: f32, name: &str, green: Color32) {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 16.), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     let cells = 24;
@@ -28,7 +28,7 @@ pub fn meter(ui: &mut egui::Ui, levels: [f32; 2], width: f32, name: &str) {
         let db = 20.0 * level.log10();
         for i in 0..cells {
             let threshold = -60.0 + 60.0 * (i as f32 + 1.) / cells as f32;
-            let col = segment_color(db, threshold);
+            let col = segment_color(db, threshold, green);
             let cell = width / cells as f32;
             painter.rect_filled(
                 egui::Rect::from_min_size(
@@ -92,10 +92,11 @@ pub fn show(
     egui::ScrollArea::both().show(ui, |ui| {
         ui.horizontal_top(|ui| {
             for (i, track) in project.session().tracks.iter().enumerate() {
-                let ink = design::lane_ink(i);
+                let lane = colors.lane(i, track.kind);
+                let ink = lane.accent;
                 ui.push_id(track.id, |ui| {
                     egui::Frame::new()
-                        .fill(colors.surface)
+                        .fill(lane.header)
                         .stroke(Stroke::new(
                             1.0_f32,
                             if *selected == Some(track.id) {
@@ -228,8 +229,7 @@ pub fn show(
                         ui.set_width(120.);
                         let (line, _) =
                             ui.allocate_exact_size(Vec2::new(118., 3.), egui::Sense::hover());
-                        ui.painter()
-                            .rect_filled(line, 2, Color32::from_rgb(96, 209, 172));
+                        ui.painter().rect_filled(line, 2, colors.meter_green());
                         design::caption(ui, "DEVICE OUT");
                         ui.heading("Master");
                         let (rect, _) =
@@ -241,7 +241,7 @@ pub fn show(
                             let db = 20. * level.log10();
                             for step in 0..36 {
                                 let threshold = -60. + 60. * (step as f32 + 1.) / 36.;
-                                let color = segment_color(db, threshold);
+                                let color = segment_color(db, threshold, colors.meter_green());
                                 let pos = egui::pos2(
                                     rect.left() + 12. + ch as f32 * 20.,
                                     top + height * (1. - (step + 1) as f32 / 36.),

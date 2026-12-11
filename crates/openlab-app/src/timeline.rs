@@ -1,4 +1,4 @@
-use crate::{BLUE, BORDER, MUTED, RECORDING, editors::Editors, studio::panel};
+use crate::{BLUE, MUTED, RECORDING, editors::Editors, studio::panel};
 use anyhow::{Context, Result};
 use eframe::egui::{self, Color32, FontId, Rect, RichText, Stroke};
 use openlab_core::{Frame, MAX_TIMELINE_FRAMES, TrackKind, Uuid};
@@ -446,7 +446,7 @@ fn draw_grid(
     whole.rect_filled(
         Rect::from_min_max(egui::pos2(pinned_left, area.top()), ruler.right_bottom()),
         0,
-        colors.surface,
+        colors.ruler(),
     );
     let left_panel = Rect::from_min_max(
         egui::pos2(pinned_left, area.top() + RULER),
@@ -473,13 +473,11 @@ fn draw_grid(
     );
     for (index, track) in session.tracks.iter().enumerate() {
         let top = area.top() + RULER + ROW * index as f32;
-        let tint = if Some(track.id) == *state.selected_track {
-            crate::design::lane_ink(index).gamma_multiply(0.12)
-        } else {
-            colors
-                .surface
-                .gamma_multiply(if index % 2 == 0 { 0.32 } else { 0.15 })
-        };
+        let tint = colors.lane_background(
+            index,
+            Some(track.id) == *state.selected_track,
+            colors.lane(index, track.kind),
+        );
         painter.rect_filled(
             Rect::from_min_max(egui::pos2(start, top), egui::pos2(area.right(), top + ROW)),
             0,
@@ -563,8 +561,13 @@ fn draw_grid(
         {
             continue;
         }
-        painter.hline(area.x_range(), row.top(), Stroke::new(1.0_f32, BORDER));
-        let ink = crate::design::lane_ink(index);
+        painter.hline(
+            area.x_range(),
+            row.top(),
+            Stroke::new(1.0_f32, colors.lane_divider()),
+        );
+        let lane = colors.lane(index, track.kind);
+        let ink = lane.accent;
         let header = Rect::from_min_size(egui::pos2(pinned_left, y), egui::vec2(HEAD, ROW));
         whole.rect_filled(
             header.shrink(1.0),
@@ -572,7 +575,7 @@ fn draw_grid(
             if Some(track.id) == *state.selected_track {
                 colors.raised
             } else {
-                colors.surface
+                lane.header
             },
         );
         whole.rect_filled(
@@ -778,7 +781,7 @@ fn draw_grid(
                     for at in session.repeat_positions(track, clip, frame) {
                         let rect = clip_rect(at, length, y);
                         if rect.intersects(visible) {
-                            clip_previews.push((rect, ink, asset.name.as_str()));
+                            clip_previews.push((rect, lane, asset.name.as_str()));
                         }
                     }
                 }
@@ -815,7 +818,7 @@ fn draw_grid(
                     let preview = clip_rect(at, length, lane_top + ROW * row as f32);
                     clip_previews.push((
                         preview,
-                        crate::design::lane_ink(row),
+                        colors.lane(row, track.kind),
                         asset.name.as_str(),
                     ));
                 }
@@ -823,7 +826,7 @@ fn draw_grid(
             let selected = Some(clip.id) == *state.selected_clip;
             let live = !muted && clip.audible();
             let color = if live {
-                ink.gamma_multiply(if selected { 0.48 } else { 0.32 })
+                colors.region_body(lane, selected, false)
             } else {
                 colors.raised
             };
@@ -831,14 +834,7 @@ fn draw_grid(
             painter.rect_stroke(
                 rect,
                 4,
-                Stroke::new(
-                    1.0_f32,
-                    if selected {
-                        Color32::WHITE
-                    } else {
-                        ink.gamma_multiply(0.65)
-                    },
-                ),
+                Stroke::new(1.0_f32, if selected { Color32::WHITE } else { lane.edge }),
                 egui::StrokeKind::Inside,
             );
             let view = rect.shrink(1.0).intersect(visible);
@@ -867,7 +863,7 @@ fn draw_grid(
                             wave.vline(
                                 x as f32,
                                 mid - hi * height..=mid - lo * height + 0.7,
-                                Stroke::new(1.3_f32, if live { ink } else { MUTED }),
+                                Stroke::new(1.3_f32, if live { lane.ink } else { MUTED }),
                             );
                         }
                     }
@@ -878,19 +874,29 @@ fn draw_grid(
                             egui::Align2::LEFT_BOTTOM,
                             "Waveform unavailable",
                             FontId::proportional(10.),
-                            MUTED,
+                            if live { lane.text } else { MUTED },
                         );
                     }
                     None => {}
                 }
             }
             if rect.width() > 18.0 {
-                painter.with_clip_rect(rect.intersect(visible)).text(
+                let clip_painter = painter.with_clip_rect(rect.intersect(visible));
+                let (title_fill, title_text) = colors.clip_title(lane, selected && live);
+                if let Some(fill) = title_fill {
+                    let inset = rect.shrink(1.);
+                    clip_painter.rect_filled(
+                        Rect::from_min_size(inset.min, egui::vec2(inset.width(), 15.)),
+                        2,
+                        fill,
+                    );
+                }
+                clip_painter.text(
                     rect.left_top() + egui::vec2(6.0, 8.0),
                     egui::Align2::LEFT_CENTER,
                     &asset.name,
                     FontId::proportional(13.0),
-                    Color32::WHITE,
+                    if live { title_text } else { Color32::WHITE },
                 );
             }
         }
@@ -902,12 +908,19 @@ fn draw_grid(
                 egui::pos2(x_of(first), y + 6.),
                 egui::pos2(x_of(last), y + ROW - 6.),
             );
-            let shade = if track.muted { MUTED } else { ink };
-            painter.rect_filled(base, 4, shade.gamma_multiply(0.20));
+            let (body, outline) = if track.muted {
+                (MUTED.gamma_multiply(0.20), MUTED.gamma_multiply(0.55))
+            } else {
+                (
+                    colors.region_body(lane, false, true),
+                    colors.midi_edge(lane),
+                )
+            };
+            painter.rect_filled(base, 4, body);
             painter.rect_stroke(
                 base,
                 4,
-                Stroke::new(1.0_f32, shade.gamma_multiply(0.55)),
+                Stroke::new(1.0_f32, outline),
                 egui::StrokeKind::Inside,
             );
         }
@@ -926,7 +939,7 @@ fn draw_grid(
                 egui::pos2(right.max(x + 2.0), y + 9.0 + offset),
             );
             if rect.intersects(visible) {
-                painter.rect_filled(rect, 1, if track.muted { MUTED } else { ink });
+                painter.rect_filled(rect, 1, if track.muted { MUTED } else { lane.ink });
             }
         }
         for point in &track.gain_points {
@@ -941,16 +954,21 @@ fn draw_grid(
             }
         }
     }
-    for (rect, ink, name) in clip_previews {
-        painter.rect_filled(rect, 4, ink.gamma_multiply(0.62));
-        painter.rect_stroke(rect, 4, Stroke::new(1_f32, ink), egui::StrokeKind::Inside);
+    for (rect, lane, name) in clip_previews {
+        painter.rect_filled(rect, 4, colors.drag_body(lane));
+        painter.rect_stroke(
+            rect,
+            4,
+            Stroke::new(1_f32, lane.ink),
+            egui::StrokeKind::Inside,
+        );
         if rect.width() > 18. {
             painter.with_clip_rect(rect.intersect(visible)).text(
                 rect.left_top() + egui::vec2(6., 8.),
                 egui::Align2::LEFT_CENTER,
                 name,
                 FontId::proportional(13.),
-                Color32::WHITE,
+                lane.text,
             );
         }
     }
@@ -983,7 +1001,7 @@ fn draw_grid(
             if state.record_mutes.is_some() {
                 RECORDING
             } else {
-                BLUE
+                colors.playhead()
             },
         ),
     );
@@ -1015,8 +1033,10 @@ fn draw_grid(
             .add_enabled_ui(!state.importing_blocked, |ui| {
                 ui.put(
                     target,
-                    egui::Button::new(RichText::new("Drop a WAV or MIDI file here").color(MUTED))
-                        .frame(false),
+                    egui::Button::new(
+                        RichText::new("Drop a WAV or MIDI file here").color(colors.canvas_text()),
+                    )
+                    .frame(false),
                 )
             })
             .inner;
@@ -1036,7 +1056,11 @@ fn draw_grid(
         painter.circle_filled(
             egui::pos2(head, area.top() + RULER - 4.),
             3.5,
-            colors.accent,
+            if colors.chrome().is_some() {
+                colors.playhead()
+            } else {
+                colors.accent
+            },
         );
     }
     (edit, import)

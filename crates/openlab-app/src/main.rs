@@ -86,7 +86,7 @@ fn apply_theme(ctx: &egui::Context, theme: design::Theme) {
     let colors = theme.colors();
     let (radius, hover_outline, active_outline) = theme.control_style();
     let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = colors.canvas;
+    visuals.panel_fill = colors.workspace();
     visuals.window_fill = colors.surface;
     visuals.override_text_color = Some(Color32::WHITE);
     visuals.selection.bg_fill = colors.accent.gamma_multiply(0.4);
@@ -107,7 +107,7 @@ fn apply_theme(ctx: &egui::Context, theme: design::Theme) {
         theme,
         design::Theme::FruityLab | design::Theme::ProLab | design::Theme::Logistical
     ) {
-        visuals.extreme_bg_color = colors.canvas;
+        visuals.extreme_bg_color = colors.workspace();
         visuals.faint_bg_color = colors.surface;
         visuals.window_corner_radius = CornerRadius::same(radius);
         visuals.menu_corner_radius = CornerRadius::same(radius);
