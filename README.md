@@ -6,6 +6,8 @@
 
 MUSBRY is a Windows-first, native Rust digital audio workstation in development. This build records, edits, and mixes a portable local project. It also plays MIDI through a built-in synth or drum sequencer and processes tracks through a stock effects rack.
 
+MUSBRY exists so anyone can record, produce, and mix music regardless of budget. The project will always be free and fully open source, with every feature available without a paywall.
+
 ![MUSBRY playing the original Night Drive session](docs/images/console.png)
 
 ## Build on Windows x64
@@ -74,3 +76,7 @@ Run `musbry.exe --audio-check` to open the original standalone device diagnostic
 Use **Open project** and choose `Project.openlab` inside the existing project folder. Saving and recovery continue to use that project's original filenames. Existing `.olpreset` racks also open in MUSBRY. Windows preferences use `%LOCALAPPDATA%\MUSBRY` and fall back to the corresponding OpenLab files until you save a new preference.
 
 The [development checklist](docs/milestones.md) lists what's been verified and what remains open. See the [requirements index](docs/requirements.md), [architecture](docs/architecture.md), [dependency evaluation](docs/dependencies.md), and [editing, mixing, and instrument validation](docs/m2-m3-validation.md), and the [creative studio preview report](docs/creative-studio-validation.md).
+
+## License
+
+MUSBRY's source code is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE). Vendored dependencies retain their own licenses and notices.

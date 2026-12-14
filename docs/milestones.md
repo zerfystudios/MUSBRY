@@ -14,7 +14,8 @@
 - [x] Measure startup, idle memory and observed callback sizes.
 - [x] Run and record automated Windows checks.
 - [ ] Validate an intentional music or speech recording and a cabled interface round-trip on reference hardware. Capture hardware, driver, sample rates, negotiated buffer sizes and listening notes. The local USB microphone smoke test is recorded in the validation report.
-- [ ] Review MSRV, renderer, exclusive/ASIO distribution route, host isolation, core license and proposed plugin exception before making release decisions.
+- [x] Select AGPL-3.0-or-later for MUSBRY's source code.
+- [ ] Review MSRV, renderer, exclusive/ASIO distribution route, host isolation, and the proposed plugin exception before making release decisions.
 
 ## M1 — Internal recording studio
 
