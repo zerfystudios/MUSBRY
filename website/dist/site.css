@@ -86,7 +86,10 @@ main::before {
 .button.primary:hover { background: #e1c1ff; }
 .button.secondary { color: #f3ebf8; border-color: #4f3c5d; background: #201727; }
 .button.secondary:hover { background: #33233f; border-color: #806098; }
-.availability { min-height: 2.4em; margin-top: .85rem; color: var(--muted); font-size: .875rem; line-height: 1.45; }
+.hero-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .55rem 1rem; min-height: 2.4em; margin-top: .85rem; font-size: .875rem; line-height: 1.45; }
+.availability { color: var(--muted); }
+.trailer-jump { color: var(--lavender); font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
+.trailer-jump:hover { color: #f7f3fb; }
 
 .studio { position: relative; }
 .studio::before { content: ""; position: absolute; z-index: -1; inset: 3rem 0 auto; height: 15rem; background: #a24adf30; filter: blur(5rem); }
@@ -101,6 +104,12 @@ main::before {
 .studio-shell figure { border-top: 1px solid #33263e; }
 .studio-image { width: 100%; height: auto; aspect-ratio: 1280 / 760; object-fit: contain; background: #0f0d15; }
 .studio-shell figcaption { padding: .65rem 1rem .72rem; border-top: 1px solid #33263e; color: #d0c3da; font-size: .875rem; line-height: 1.5; }
+
+.trailer { margin-top: clamp(3.5rem, 7vw, 6rem); }
+.trailer-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.25rem; }
+.trailer-heading h2 { font-size: clamp(2rem, 4.3vw, 3.55rem); }
+.trailer-player { overflow: hidden; border: 1px solid #46354f; border-radius: .95rem; background: #0f0d15; }
+.trailer-player iframe { display: block; width: 100%; height: auto; min-height: 200px; aspect-ratio: 16 / 9; border: 0; }
 
 .workflow { margin-top: clamp(4rem, 8vw, 7rem); }
 h2 { font-size: clamp(2.35rem, 5.3vw, 4.55rem); line-height: 1.01; font-weight: 710; letter-spacing: -.067em; }
@@ -140,7 +149,7 @@ h2 { font-size: clamp(2.35rem, 5.3vw, 4.55rem); line-height: 1.01; font-weight: 
   .hero { grid-template-columns: minmax(0, 1fr); gap: 1.55rem; padding-top: 3.5rem; }
   .hero h1 { font-size: clamp(3.5rem, 11vw, 6.3rem); }
   .intro { max-width: 32rem; }
-  .availability { min-height: 0; }
+  .hero-meta { min-height: 0; }
 }
 
 @media (max-width: 42rem) {
