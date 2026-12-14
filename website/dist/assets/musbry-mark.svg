@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>MUSBRY</title>
+  <defs>
+    <linearGradient id="berry" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#A65DC4"/>
+      <stop offset="1" stop-color="#82449F"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#berry)">
+    <path d="M117 89C113 53 145 23 183 20V43C153 43 130 62 128 88Z"/>
+    <ellipse cx="75" cy="109" rx="31" ry="30" transform="rotate(-18 75 109)"/>
+    <ellipse cx="129" cy="122" rx="23" ry="25"/>
+    <ellipse cx="183" cy="109" rx="28" ry="30" transform="rotate(-12 183 109)"/>
+    <circle cx="98" cy="168" r="25"/>
+    <circle cx="158" cy="168" r="25"/>
+    <circle cx="128" cy="214" r="24"/>
+  </g>
+</svg>

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d0b11">
+  <meta name="description" content="MUSBRY is a Windows desktop studio for recording, producing, and mixing music. Always free, fully open source, and no paywalled features.">
+  <title>MUSBRY — Music without limits</title>
+  <link rel="icon" type="image/svg+xml" href="assets/musbry-mark.svg">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="wordmark" href="#top" aria-label="MUSBRY home">
+        <img src="assets/musbry-lockup.png" alt="" width="1536" height="1024">
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#studio">Studio</a>
+        <a href="#workflow">Workflow</a>
+        <a href="#promise">Promise</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero container" aria-labelledby="hero-title">
+      <div>
+        <p class="eyebrow"><span aria-hidden="true"></span> Native Windows DAW</p>
+        <h1 id="hero-title">Music without <em>limits.</em></h1>
+      </div>
+      <div class="hero-details">
+        <p class="intro">Record vocals, build beats, and mix the whole track in a desktop studio for Windows.</p>
+        <p class="hero-promise">Always free. Fully open source. No feature paywalls.</p>
+        <div class="release-buttons" aria-label="Download and community">
+          <button class="button primary" type="button" data-destination="itch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>
+            Download on itch.io
+          </button>
+          <button class="button secondary" type="button" data-destination="github">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.2a9.8 9.8 0 0 0-3.1 19.1c.5.1.67-.22.67-.48v-1.88c-2.75.6-3.33-1.16-3.33-1.16-.45-1.13-1.09-1.43-1.09-1.43-.9-.61.07-.6.07-.6.99.07 1.51 1 1.51 1 .88 1.5 2.3 1.07 2.86.82.09-.64.35-1.08.62-1.33-2.2-.25-4.51-1.1-4.51-4.87 0-1.08.38-1.96 1.01-2.65-.1-.25-.44-1.26.1-2.62 0 0 .83-.27 2.7 1.01a9.3 9.3 0 0 1 4.92 0c1.87-1.28 2.7-1.01 2.7-1.01.54 1.36.2 2.37.1 2.62.63.69 1.01 1.57 1.01 2.65 0 3.78-2.32 4.62-4.53 4.87.36.31.67.92.67 1.85v2.73c0 .27.18.59.68.48A9.8 9.8 0 0 0 12 2.2Z"/></svg>
+            GitHub
+          </button>
+          <button class="button secondary" type="button" data-destination="discord">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.73 5.45a18.13 18.13 0 0 0-4.54-1.4c-.2.36-.42.84-.57 1.23a16.83 16.83 0 0 0-5.2 0c-.16-.39-.39-.87-.58-1.23a18.07 18.07 0 0 0-4.55 1.4C1.42 9.68.64 13.8 1.03 17.86a18.33 18.33 0 0 0 5.58 2.83c.45-.6.85-1.24 1.2-1.91-.66-.25-1.28-.55-1.87-.91.16-.12.31-.23.46-.36 3.6 1.67 7.52 1.67 11.08 0l.47.36c-.6.36-1.22.66-1.88.91.35.67.75 1.3 1.2 1.9a18.3 18.3 0 0 0 5.58-2.82c.46-4.7-.78-8.78-3.12-12.41ZM8.28 15.38c-1.08 0-1.97-.99-1.97-2.19 0-1.21.87-2.2 1.97-2.2 1.1 0 1.99 1 1.97 2.2 0 1.2-.87 2.19-1.97 2.19Zm7.3 0c-1.08 0-1.97-.99-1.97-2.19 0-1.21.87-2.2 1.97-2.2 1.1 0 1.99 1 1.97 2.2 0 1.2-.87 2.19-1.97 2.19Z"/></svg>
+            Discord
+          </button>
+        </div>
+        <p class="availability" id="availability" role="status">Windows x64 · Release links coming soon</p>
+      </div>
+    </section>
+
+    <section class="studio container" id="studio" aria-label="Explore the MUSBRY studio">
+      <div class="studio-shell">
+        <div class="studio-bar">
+          <p class="session"><img src="assets/musbry-mark.svg" alt="" width="20" height="20"><strong id="session-title">Night Drive</strong><span id="session-type">demo session</span></p>
+          <div class="tabs" role="tablist" aria-label="Studio views">
+            <button type="button" id="tab-arrangement" role="tab" aria-controls="studio-panel" aria-selected="true" data-view="arrangement">Arrangement</button>
+            <button type="button" id="tab-vocal" role="tab" aria-controls="studio-panel" aria-selected="false" tabindex="-1" data-view="vocal">Vocal tools</button>
+            <button type="button" id="tab-mixer" role="tab" aria-controls="studio-panel" aria-selected="false" tabindex="-1" data-view="mixer">Mixer</button>
+          </div>
+        </div>
+        <figure id="studio-panel" role="tabpanel" aria-labelledby="tab-arrangement" tabindex="0">
+          <img id="studio-image" class="studio-image" src="assets/arrangement.png" alt="MUSBRY showing the Night Drive demo arranged across four instrument tracks." width="1280" height="760" fetchpriority="high">
+          <figcaption id="studio-caption">Arrange audio and MIDI clips on the timeline.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="workflow" class="workflow container" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">From first take<br class="desktop-break"> to final mix.</h2>
+      <div class="workflow-grid">
+        <article>
+          <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5m-3 0h6"/></svg>
+          <h3>Record and refine</h3>
+          <p>Capture vocals over your backing track. Clean up takes with Denoise, monitor with OpenTune, and edit individual notes with OpenPitch.</p>
+        </article>
+        <article>
+          <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 14.5h18M9 4v16m6-16v16"/><path d="M5.7 6.8h.6m5.4 5.3h.6m5.4 5.2h.6" stroke-width="2.2"/></svg>
+          <h3>Build your arrangement</h3>
+          <p>Program drums on a step sequencer, shape melodies in the piano roll, and work with audio and MIDI on the same timeline.</p>
+        </article>
+        <article>
+          <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3v7m0 4v7m7-18v12m0 4v2m7-18v3m0 4v11"/><path d="M3 10h4v4H3zM10 15h4v4h-4zM17 6h4v4h-4z"/></svg>
+          <h3>Mix and export</h3>
+          <p>Work with stock EQ, compression, delay, and reverb. Render compatible VST3 and CLAP effects to clips and export the finished mix as WAV.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="promise" class="release container" aria-labelledby="promise-title">
+      <div class="release-inner">
+        <div>
+          <p class="eyebrow"><span aria-hidden="true"></span> Our promise</p>
+          <h2 id="promise-title">A studio anyone can use.</h2>
+        </div>
+        <div class="promise-copy">
+          <p>We’re building MUSBRY so anyone who wants to make music can record, produce, and mix without the cost of studio software getting in the way.</p>
+          <p><strong>MUSBRY will always be free and fully open source.</strong> We will never lock features behind a paywall. Every tool will be available without a subscription or paid upgrade.</p>
+          <p class="promise-status">The Windows preview, public source repository, and Discord community are coming soon.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container site-footer">
+    <a class="wordmark" href="#top" aria-label="MUSBRY home">
+      <img src="assets/musbry-lockup.png" alt="" width="1536" height="1024" loading="lazy">
+    </a>
+    <a href="#top" class="back-to-top">Back to top</a>
+  </footer>
+</body>
+</html>
