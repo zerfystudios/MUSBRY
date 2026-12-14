@@ -14,7 +14,7 @@ fn path() -> Result<PathBuf> {
 }
 
 pub fn load() -> Result<AudioRouting> {
-    let file = match fs::File::open(path()?) {
+    let file = match crate::preferences::open("audio-devices.json") {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(AudioRouting::default()),
         Err(error) => return Err(error.into()),

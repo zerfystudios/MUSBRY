@@ -21,7 +21,7 @@ pub fn module_format(path: &Path) -> Option<&'static str> {
 }
 
 fn invoke(args: &[&std::ffi::OsStr]) -> Result<String> {
-    let binary = std::env::current_exe()?.with_file_name("openlab-plugin-probe.exe");
+    let binary = std::env::current_exe()?.with_file_name("musbry-plugin-probe.exe");
     let mut log = tempfile::tempfile()?;
     let mut process = Command::new(&binary);
     let status = process
@@ -109,7 +109,7 @@ impl Catalog {
     }
     pub fn load() -> Self {
         let read = || -> Result<Self> {
-            let file = std::fs::File::open(Self::path()?)?;
+            let file = crate::preferences::open("plugins.json")?;
             let mut bytes = Vec::new();
             file.take(512 * 1024 + 1).read_to_end(&mut bytes)?;
             ensure!(bytes.len() <= 512 * 1024, "Plugin catalog too large");

@@ -1,6 +1,6 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/fx-' + [Guid]::NewGuid())),
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('MUSBRY/qa/fx-' + [Guid]::NewGuid())),
     [string]$ImportPreset,
     [switch]$Screenshot,
     [ValidateSet('Laroi Preset', 'midwxst')]
@@ -10,9 +10,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $dir = (New-Item -ItemType Directory -Path $Artifacts).FullName
-$env:OPENLAB_PREFERENCES_DIR = Join-Path $dir 'Preferences'
-$project = Join-Path $dir 'Vocal Rack.openlab'
-$manifest = Join-Path $project 'Project.openlab'
+$env:MUSBRY_PREFERENCES_DIR = Join-Path $dir 'Preferences'
+$project = Join-Path $dir 'Vocal Rack.musbry'
+$manifest = Join-Path $project 'Project.musbry'
 $source = Join-Path $dir 'Vocal fixture.wav'
 if ($ImportPreset) { $ImportPreset = (Resolve-Path -LiteralPath $ImportPreset).Path }
 function Assert-VocalRack {
@@ -41,7 +41,7 @@ if ($Screenshot) {
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
-public class OpenLabRackPreview {
+public class MUSBRYRackPreview {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect r);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hwnd,int x,int y,int width,int height,bool repaint);
@@ -56,14 +56,14 @@ function Save-RackPreview {
     $bounds = [Windows.Forms.Screen]::FromHandle($handle).WorkingArea
     $width = [Math]::Min(1820,$bounds.Width)
     $height = [Math]::Min(850,$bounds.Height)
-    $null = [OpenLabRackPreview]::MoveWindow($handle,$bounds.X,$bounds.Y,$width,$height,$true)
+    $null = [MUSBRYRackPreview]::MoveWindow($handle,$bounds.X,$bounds.Y,$width,$height,$true)
     Start-Sleep -Milliseconds 350
-    $r = New-Object OpenLabRackPreview+Rect
-    if (!([OpenLabRackPreview]::GetClientRect($handle,[ref]$r))) { throw 'Missing client area' }
+    $r = New-Object MUSBRYRackPreview+Rect
+    if (!([MUSBRYRackPreview]::GetClientRect($handle,[ref]$r))) { throw 'Missing client area' }
     $bitmap = New-Object Drawing.Bitmap($r.right,$r.bottom)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     $dc = $graphics.GetHdc()
-    try { if (!([OpenLabRackPreview]::PrintWindow($handle,$dc,3))) { throw 'Could not capture rack' } }
+    try { if (!([MUSBRYRackPreview]::PrintWindow($handle,$dc,3))) { throw 'Could not capture rack' } }
     finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
     $preview = if ($PresetName -eq 'midwxst') { 'midwxst-rack.png' } else { 'laroi-rack.png' }
     try { $bitmap.Save((Join-Path $dir $preview),[Drawing.Imaging.ImageFormat]::Png) }
@@ -72,8 +72,8 @@ function Save-RackPreview {
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press 'New project'
-    Choose-File 'Create an OpenLab project' $project
-    $null = Wait-Node -Window OpenLab -Name 'Project created'
+    Choose-File 'Create a MUSBRY project' $project
+    $null = Wait-Node -Window MUSBRY -Name 'Project created'
     $rate = [int](Get-Content $manifest -Raw | ConvertFrom-Json).sample_rate
     $writer = [IO.BinaryWriter]::new([IO.File]::Open($source,[IO.FileMode]::CreateNew))
     try {
@@ -90,21 +90,21 @@ try {
     } finally { $writer.Dispose() }
     Press 'Import WAV'
     Choose-File 'Import WAV' $source
-    $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name 'WAV imported' -Prefix
     Press 'Export WAV'
     $dry=Join-Path $dir 'Dry.wav'
     Choose-File 'Export stereo WAV' $dry
-    $null = Wait-Node -Window OpenLab -Name 'WAV exported' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name 'WAV exported' -Prefix
     Press 'FX rack'
     Press 'Factory chains'
     Press $PresetName
-    $null = Wait-Node -Window OpenLab -Name 'Digital Compressor'
+    $null = Wait-Node -Window MUSBRY -Name 'Digital Compressor'
     Press 'Bypass'
-    $null = Wait-Node -Window OpenLab -Name 'Enable'
+    $null = Wait-Node -Window MUSBRY -Name 'Enable'
     Press 'Undo'
-    $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+    $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
     Press 'Save'
-    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    $null = Wait-Node -Window MUSBRY -Name 'Project saved'
     Assert-VocalRack
     Save-RackPreview
     Press 'Save rack preset'
@@ -114,14 +114,14 @@ try {
     Press ('Vocal ' + [char]0x2022 + ' Clear Lead')
     Press 'Load rack preset'
     Choose-File 'Load rack preset' $(if ($ImportPreset) { $ImportPreset } else { $preset })
-    $null = Wait-Node -Window OpenLab -Name 'Digital Compressor'
+    $null = Wait-Node -Window MUSBRY -Name 'Digital Compressor'
     Press 'Save'
-    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    $null = Wait-Node -Window MUSBRY -Name 'Project saved'
     Assert-VocalRack
     Press 'Export WAV'
     $wet=Join-Path $dir "$PresetName Render.wav"
     Choose-File 'Export stereo WAV' $wet
-    $null = Wait-Node -Window OpenLab -Name 'WAV exported' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name 'WAV exported' -Prefix
     if ((Get-Item $wet).Length -le (Get-Item $dry).Length) { throw 'Expected delay and room tail in the exported WAV' }
 } finally { Stop-App }
 "FX rack workflow passed for $PresetName. Artifacts are in $dir"

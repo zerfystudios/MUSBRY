@@ -1,6 +1,6 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/studio-' + [Guid]::NewGuid())),
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('MUSBRY/qa/studio-' + [Guid]::NewGuid())),
     [switch]$Extended
 )
 
@@ -9,39 +9,39 @@ $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $null = New-Item -ItemType Directory -Path $Artifacts
 $artifacts = (Resolve-Path -LiteralPath $Artifacts).Path
-$env:OPENLAB_PREFERENCES_DIR = Join-Path $artifacts 'Preferences'
-$projectPath = Join-Path $artifacts 'Studio Test.openlab'
-$manifest = Join-Path $projectPath 'Project.openlab'
+$env:MUSBRY_PREFERENCES_DIR = Join-Path $artifacts 'Preferences'
+$projectPath = Join-Path $artifacts 'Studio Test.musbry'
+$manifest = Join-Path $projectPath 'Project.musbry'
 $mixPath = Join-Path $artifacts 'Studio Mix.wav'
 
 Write-Host 'This check records briefly from the default input and plays the studio mix.'
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press -Name 'New project'
-    Choose-File -Window 'Create an OpenLab project' -Path $projectPath
-    $null = Wait-Node -Window 'OpenLab' -Name 'Project created'
+    Choose-File -Window 'Create a MUSBRY project' -Path $projectPath
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Project created'
     if (!(Test-Path -LiteralPath $manifest)) { throw 'The file dialog did not create the requested project' }
     Press -Name 'Record'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Recording from the Windows default input'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Recording from the Windows default input'
     Start-Sleep -Milliseconds 1300
     Press -Name 'Stop'
-    (Wait-Node -Window 'OpenLab' -Name 'Recording saved' -Prefix).Current.Name
+    (Wait-Node -Window 'MUSBRY' -Name 'Recording saved' -Prefix).Current.Name
 
     $captured = Get-ChildItem -LiteralPath (Join-Path $projectPath 'Media') -Filter '*.wav'
     if (@($captured).Count -ne 1) { throw 'Expected one managed recording WAV' }
     Press -Name 'Import WAV'
     Choose-File -Window 'Import WAV' -Path $captured.FullName
-    $null = Wait-Node -Window 'OpenLab' -Name 'WAV imported' -Prefix
+    $null = Wait-Node -Window 'MUSBRY' -Name 'WAV imported' -Prefix
     Press -Name 'Play'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Playing'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Playback ended'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Playing'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Playback ended'
     Press -Name 'Clip controls'
     Press -Name 'Move to playhead'
     Press -Name 'Save'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Project saved'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Project saved'
     Press -Name 'Export WAV'
     Choose-File -Window 'Export stereo WAV' -Path $mixPath
-    (Wait-Node -Window 'OpenLab' -Name 'WAV exported' -Prefix).Current.Name
+    (Wait-Node -Window 'MUSBRY' -Name 'WAV exported' -Prefix).Current.Name
     $doc = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     if ($doc.tracks.Count -ne 2) { throw 'Two tracks were expected in the saved manifest' }
     $firstClip = $doc.tracks[0].clips[0]
@@ -57,22 +57,22 @@ try {
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press -Name 'Open project'
-    Choose-File -Window 'Open Project.openlab' -Path $manifest
-    $null = Wait-Node -Window 'OpenLab' -Name 'Project opened'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Timeline'
+    Choose-File -Window 'Open MUSBRY project' -Path $manifest
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Project opened'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Timeline'
     Press -Name 'Play'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Playback ended'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Playback ended'
     if ($Extended) {
         Press -Name $doc.tracks[0].name
         Press -Name 'Freeze track'
-        $null = Wait-Node -Window 'OpenLab' -Name 'Track frozen'
+        $null = Wait-Node -Window 'MUSBRY' -Name 'Track frozen'
         Press -Name 'Unfreeze'
-        $null = Wait-Node -Window 'OpenLab' -Name 'Original sources and inserts restored'
+        $null = Wait-Node -Window 'MUSBRY' -Name 'Original sources and inserts restored'
         Press -Name 'Undo'
-        $null = Wait-Node -Window 'OpenLab' -Name 'Edit undone'
-        $null = Wait-Node -Window 'OpenLab' -Name 'Unfreeze'
+        $null = Wait-Node -Window 'MUSBRY' -Name 'Edit undone'
+        $null = Wait-Node -Window 'MUSBRY' -Name 'Unfreeze'
         Press -Name 'Redo'
-        $null = Wait-Node -Window 'OpenLab' -Name 'Edit redone'
+        $null = Wait-Node -Window 'MUSBRY' -Name 'Edit redone'
         Press -Name 'Add track'
         Press -Name 'Synth track'
         Press -Name 'A4 step 1'
@@ -85,9 +85,9 @@ try {
         Press -Name 'Snare step 5'
         Press -Name 'Rewind'
         Press -Name 'Play'
-        $null = Wait-Node -Window 'OpenLab' -Name 'Playback ended'
+        $null = Wait-Node -Window 'MUSBRY' -Name 'Playback ended'
         Press -Name 'Save'
-        $null = Wait-Node -Window 'OpenLab' -Name 'Project saved'
+        $null = Wait-Node -Window 'MUSBRY' -Name 'Project saved'
         $advanced = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
         $synth = $advanced.tracks | Where-Object kind -eq 'synth'
         $drums = $advanced.tracks | Where-Object kind -eq 'drums'
@@ -98,7 +98,7 @@ try {
         Press -Name 'Export WAV'
         $extendedMix = Join-Path $artifacts 'Studio instruments.wav'
         Choose-File -Window 'Export stereo WAV' -Path $extendedMix
-        (Wait-Node -Window 'OpenLab' -Name 'WAV exported' -Prefix).Current.Name
+        (Wait-Node -Window 'MUSBRY' -Name 'WAV exported' -Prefix).Current.Name
         if ((Get-Item -LiteralPath $extendedMix).Length -le 68) { throw 'Extended mix is missing audio frames' }
     }
 } finally {

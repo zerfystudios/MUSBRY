@@ -32,7 +32,7 @@ powershell.exe -NoProfile -STA -File tests/smoke-studio.ps1
 powershell.exe -NoProfile -File tests/measure-startup.ps1 -Studio
 ```
 
-The opt-in test uses the default Windows audio endpoints. It creates a project through the native dialog, records a short take, imports a managed copy onto a second track, plays, moves the imported clip to the playhead, saves, exports, closes and reopens the project, and plays again. The test records and exports on disk in the local OpenLab QA folder.
+The opt-in test uses the default Windows audio endpoints. It creates a project through the native dialog, records a short take, imports a managed copy onto a second track, plays, moves the imported clip to the playhead, saves, exports, closes and reopens the project, and plays again. The test records and exports on disk in the local MUSBRY QA folder.
 
 On November 28, 2026, the release build passed on the Windows 11 Pro x64 development system documented in [M0 validation](m0-validation.md). The AT2020USB+ take contained 61,920 stereo frames at 48 kHz. The imported file matched the take byte for byte. The exported WAV contained 123,840 frames with two bit-identical copies of the captured samples starting at frames 0 and 61,920. A separate WASAPI digital loopback after the streaming change kept a correlation of 1.00000 and a measured scheduled-render-to-capture timestamp offset of 21.294 ms.
 

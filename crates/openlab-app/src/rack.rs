@@ -83,7 +83,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project, id: Uuid, busy: bool) -> R
     if export
         && let Some(path) = rfd::FileDialog::new()
             .set_title("Save rack preset")
-            .add_filter("OpenLab preset", &["olpreset"])
+            .add_filter("MUSBRY rack preset", &["olpreset"])
             .set_file_name(format!(
                 "{}.olpreset",
                 safe_filename(track.rack_name.as_deref().unwrap_or("My rack"))
@@ -95,7 +95,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project, id: Uuid, busy: bool) -> R
     if import
         && let Some(path) = rfd::FileDialog::new()
             .set_title("Load rack preset")
-            .add_filter("OpenLab preset", &["olpreset"])
+            .add_filter("MUSBRY rack preset", &["olpreset"])
             .pick_file()
     {
         let (name, inserts) = openlab_project::read_named_preset(&path)?;

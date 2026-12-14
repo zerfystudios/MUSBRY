@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "openlab-plugin-probe"
+name = "musbry-plugin-probe"
 path = "src/main.rs"
 
 [dependencies]

@@ -1,15 +1,15 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/drums-' + [Guid]::NewGuid())),
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('MUSBRY/qa/drums-' + [Guid]::NewGuid())),
     [switch]$Screenshot
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $dir = (New-Item -ItemType Directory -Path $Artifacts).FullName
-$env:OPENLAB_PREFERENCES_DIR = Join-Path $dir 'Preferences'
-$project = Join-Path $dir 'Beat.openlab'
-$manifest = Join-Path $project 'Project.openlab'
+$env:MUSBRY_PREFERENCES_DIR = Join-Path $dir 'Preferences'
+$project = Join-Path $dir 'Beat.musbry'
+$manifest = Join-Path $project 'Project.musbry'
 $kick = Join-Path $dir 'Custom Kick.wav'
 $clack = Join-Path $dir 'Added Clack.wav'
 $export = Join-Path $dir 'Beat.wav'
@@ -37,7 +37,7 @@ function Write-Drum([string]$Path, [bool]$Kick) {
 }
 
 function Activate([string]$Name) {
-    $node = Wait-Node -Window OpenLab -Name $Name
+    $node = Wait-Node -Window MUSBRY -Name $Name
     $pattern = $null
     if ($node.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
         $pattern.Invoke()
@@ -51,7 +51,7 @@ if ($Screenshot) {
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
-public class OpenLabDrumPreview {
+public class MUSBRYDrumPreview {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr wnd, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr wnd, out Rect rect);
     public struct Rect { public int left, top, right, bottom; }
@@ -64,12 +64,12 @@ function Save-DrumPreview {
     Start-Sleep -Milliseconds 300
     $script:app.Refresh()
     $hwnd = $script:app.MainWindowHandle
-    $r = New-Object OpenLabDrumPreview+Rect
-    if (!([OpenLabDrumPreview]::GetClientRect($hwnd,[ref]$r))) { throw 'Missing window' }
+    $r = New-Object MUSBRYDrumPreview+Rect
+    if (!([MUSBRYDrumPreview]::GetClientRect($hwnd,[ref]$r))) { throw 'Missing window' }
     $bitmap = [Drawing.Bitmap]::new($r.right, $r.bottom)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     $dc = $graphics.GetHdc()
-    try { if (!([OpenLabDrumPreview]::PrintWindow($hwnd,$dc,3))) { throw 'Could not capture the drum rack' } }
+    try { if (!([MUSBRYDrumPreview]::PrintWindow($hwnd,$dc,3))) { throw 'Could not capture the drum rack' } }
     finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
     try { $bitmap.Save((Join-Path $dir 'drum-sampler.png'),[Drawing.Imaging.ImageFormat]::Png) }
     finally { $bitmap.Dispose() }
@@ -80,23 +80,23 @@ Write-Drum $clack $false
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press 'New project'
-    Choose-File 'Create an OpenLab project' $project
-    $null = Wait-Node -Window OpenLab -Name 'Project created'
+    Choose-File 'Create a MUSBRY project' $project
+    $null = Wait-Node -Window MUSBRY -Name 'Project created'
     Press 'Add track'
     Press 'Drum track'
     Press 'Kick step 1'
     Activate 'Kick'
-    $null = Wait-Node -Window OpenLab -Name 'Preview sound'
+    $null = Wait-Node -Window MUSBRY -Name 'Preview sound'
     Press 'Replace WAV'
     Choose-File 'Load drum WAV' $kick
-    $null = Wait-Node -Window OpenLab -Name 'Drum sample loaded'
+    $null = Wait-Node -Window MUSBRY -Name 'Drum sample loaded'
     Activate 'Reverse'
     Press 'Close sampler'
-    $null = Wait-Node -Window OpenLab -Name 'Custom Kick step 1'
+    $null = Wait-Node -Window MUSBRY -Name 'Custom Kick step 1'
 
     Press 'Add WAV channel'
     Choose-File 'Load drum WAV' $clack
-    $null = Wait-Node -Window OpenLab -Name 'Drum sample loaded'
+    $null = Wait-Node -Window MUSBRY -Name 'Drum sample loaded'
     Press 'Preview sound'
     Press 'Close sampler'
     Press 'Added Clack step 5'
@@ -104,12 +104,12 @@ try {
     Press 'Added Clack step 5'
     Press 'Add stock sound'
     Press 'Open hat'
-    $null = Wait-Node -Window OpenLab -Name 'Preview sound'
+    $null = Wait-Node -Window MUSBRY -Name 'Preview sound'
     Save-DrumPreview
     Press 'Close sampler'
 
     Press 'Save'
-    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    $null = Wait-Node -Window MUSBRY -Name 'Project saved'
     $song = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     $track = $song.tracks[0]
     if ($track.drum_channels.Count -ne 6 -or $track.notes.Count -ne 2 -or
@@ -119,7 +119,7 @@ try {
     }
     Press 'Export WAV'
     Choose-File 'Export stereo WAV' $export
-    $null = Wait-Node -Window OpenLab -Name 'WAV exported' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name 'WAV exported' -Prefix
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($export))
     try {
         $reader.BaseStream.Position = 12

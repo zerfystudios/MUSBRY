@@ -34,6 +34,8 @@ const PURPLE: Color32 = Color32::from_rgb(139, 92, 246);
 const BLUE: Color32 = Color32::from_rgb(59, 130, 246);
 const RECORDING: Color32 = Color32::from_rgb(239, 82, 104);
 const ERROR: Color32 = Color32::from_rgb(255, 156, 167);
+const APP_NAME: &str = "MUSBRY";
+const BRAND_MARK: &[u8] = include_bytes!("../../../assets/brand/musbry-256.png");
 
 #[cfg(feature = "renderer-wgpu")]
 const RENDERER: eframe::Renderer = eframe::Renderer::Wgpu;
@@ -43,9 +45,7 @@ const RENDERER: eframe::Renderer = eframe::Renderer::Glow;
 fn main() -> eframe::Result {
     let argument = std::env::args_os().nth(1);
     let audio_check = argument.as_deref() == Some(std::ffi::OsStr::new("--audio-check"));
-    let icon =
-        eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/brand/openlab-256.png"))
-            .expect("Bundled OpenLab icon");
+    let icon = eframe::icon_data::from_png_bytes(BRAND_MARK).expect("Bundled MUSBRY icon");
     let options = eframe::NativeOptions {
         viewport: if audio_check {
             egui::ViewportBuilder::default()
@@ -62,9 +62,9 @@ fn main() -> eframe::Result {
     };
     eframe::run_native(
         if audio_check {
-            "OpenLab — Audio Check"
+            "MUSBRY — Audio Check"
         } else {
-            "OpenLab"
+            APP_NAME
         },
         options,
         Box::new(move |cc| {
@@ -79,7 +79,7 @@ fn main() -> eframe::Result {
 }
 
 fn theme(ctx: &egui::Context) {
-    apply_theme(ctx, design::Theme::OpenLab);
+    apply_theme(ctx, design::Theme::Musbry);
 }
 
 fn apply_theme(ctx: &egui::Context, theme: design::Theme) {
@@ -150,7 +150,7 @@ impl AudioCheck {
         let directory = std::env::current_dir()?.join("recordings");
         std::fs::create_dir_all(&directory)?;
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-        let path = directory.join(format!("OpenLab-{timestamp}.wav"));
+        let path = directory.join(format!("{APP_NAME}-{timestamp}.wav"));
         Operation::record(
             path,
             CaptureOptions {
@@ -233,7 +233,7 @@ impl eframe::App for AudioCheck {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         mark(ui);
-                        ui.label(RichText::new("OpenLab").size(24.0).strong());
+                        ui.label(RichText::new(APP_NAME).size(24.0).strong());
                     });
                     ui.label(RichText::new("Music without limits.").color(MUTED));
                     ui.add_space(20.0);
@@ -318,42 +318,19 @@ impl eframe::App for AudioCheck {
 }
 
 fn mark(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), egui::Sense::hover());
-    let point = |x, y| rect.min + Vec2::new(x, y);
-    let painter = ui.painter();
-    painter.add(egui::Shape::line(
-        vec![
-            point(10.0, 13.0),
-            point(10.0, 8.0),
-            point(13.0, 5.0),
-            point(17.0, 6.0),
-            point(32.0, 15.0),
-            point(33.0, 18.0),
-        ],
-        Stroke::new(3.0_f32, PURPLE),
-    ));
-    painter.add(egui::Shape::line(
-        vec![
-            point(33.0, 18.0),
-            point(31.0, 22.0),
-            point(17.0, 30.0),
-            point(13.0, 31.0),
-            point(10.0, 28.0),
-            point(10.0, 25.0),
-        ],
-        Stroke::new(3.0_f32, BLUE),
-    ));
-    for (x, height) in [
-        (5.0, 3.0),
-        (10.0, 6.0),
-        (15.0, 10.0),
-        (20.0, 6.0),
-        (25.0, 3.0),
-    ] {
-        painter.rect_filled(
-            egui::Rect::from_center_size(point(x, 18.0), Vec2::new(3.0, height)),
-            2,
-            Color32::WHITE,
-        );
-    }
+    let ctx = ui.ctx();
+    let id = egui::Id::new("musbry-brand-mark");
+    let texture = ctx
+        .data(|data| data.get_temp::<egui::TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let icon = eframe::icon_data::from_png_bytes(BRAND_MARK).expect("Bundled MUSBRY mark");
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            );
+            let texture = ctx.load_texture("MUSBRY mark", pixels, egui::TextureOptions::LINEAR);
+            ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+            texture
+        });
+    ui.image((texture.id(), Vec2::splat(36.0)));
 }

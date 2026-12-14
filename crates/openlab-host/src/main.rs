@@ -60,7 +60,7 @@ fn main() -> Result<()> {
         }
         Some("scan") => scan(args.map(PathBuf::from).collect()),
         _ => bail!(
-            "Usage: openlab-plugin-probe probe PLUGIN | scan [DIRECTORY ...] | render PLUGIN INPUT.wav NEW.wav"
+            "Usage: musbry-plugin-probe probe PLUGIN | scan [DIRECTORY ...] | render PLUGIN INPUT.wav NEW.wav"
         ),
     }
 }

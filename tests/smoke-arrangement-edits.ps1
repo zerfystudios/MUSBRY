@@ -1,6 +1,6 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/arrangement-edits-' + [Guid]::NewGuid())),
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('MUSBRY/qa/arrangement-edits-' + [Guid]::NewGuid())),
     [switch]$TrackTools,
     [switch]$ClipClipboard,
     [switch]$VocalEdits
@@ -9,9 +9,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $dir = (New-Item -ItemType Directory -Path $Artifacts).FullName
-$env:OPENLAB_PREFERENCES_DIR = Join-Path $dir 'Preferences'
-$project = Join-Path $dir 'Arrangement Edits.openlab'
-$manifest = Join-Path $project 'Project.openlab'
+$env:MUSBRY_PREFERENCES_DIR = Join-Path $dir 'Preferences'
+$project = Join-Path $dir 'Arrangement Edits.musbry'
+$manifest = Join-Path $project 'Project.musbry'
 $source = Join-Path $dir 'Lead fixture.wav'
 
 Add-Type @'
@@ -72,7 +72,7 @@ function Move-Pointer([Drawing.Point]$From, [Drawing.Point]$To = $From, [switch]
 function Save-Manifest {
     $previousWrite = (Get-Item -LiteralPath $manifest).LastWriteTimeUtc
     Press 'Save'
-    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    $null = Wait-Node -Window MUSBRY -Name 'Project saved'
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ((Get-Item -LiteralPath $manifest).LastWriteTimeUtc -eq $previousWrite) {
         if ($timer.ElapsedMilliseconds -ge 1500) { throw 'The manifest was not saved' }
@@ -97,21 +97,21 @@ $clipboard = if ($TrackTools -or $ClipClipboard) { [Windows.Forms.Clipboard]::Ge
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press 'New project'
-    Choose-File 'Create an OpenLab project' $project
-    $null = Wait-Node -Window OpenLab -Name 'Project created'
+    Choose-File 'Create a MUSBRY project' $project
+    $null = Wait-Node -Window MUSBRY -Name 'Project created'
     Press 'Import WAV'
     Choose-File 'Import WAV' $source
-    $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name 'WAV imported' -Prefix
     Press 'Add track'
     Press 'Audio track'
-    $null = Wait-Node -Window OpenLab -Name 'Audio 2'
+    $null = Wait-Node -Window MUSBRY -Name 'Audio 2'
     Press 'Add track'
     Press 'Bus'
-    $null = Wait-Node -Window OpenLab -Name 'Bus 3'
+    $null = Wait-Node -Window MUSBRY -Name 'Bus 3'
     $original = Save-Manifest
     $clip = $original.tracks[0].clips[0]
     $destination = $original.tracks[1].id
-    $ruler = (Wait-Node -Window OpenLab -Name 'Seek on timeline').Current.BoundingRectangle
+    $ruler = (Wait-Node -Window MUSBRY -Name 'Seek on timeline').Current.BoundingRectangle
     $scale = [ArrangementEditPointer]::GetDpiForWindow((Get-ForegroundStudio)) / 96.0
     $x = [int]($ruler.Left + 26 * $scale)
     $leadY = [int]($ruler.Bottom + 38 * $scale)
@@ -125,7 +125,7 @@ try {
         $originalHash = (Get-FileHash -LiteralPath $originalWav).Hash
         Move-Pointer $origin -Secondary
         Press 'Denoise'
-        $null = Wait-Node -Window OpenLab -Name 'Denoise applied'
+        $null = Wait-Node -Window MUSBRY -Name 'Denoise applied'
         $cleaned = Save-Manifest
         $region = $cleaned.tracks[0].clips[0]
         if ($region.id -ne $clip.id -or $region.asset -ne $clip.asset -or $region.start -ne $clip.start -or
@@ -135,48 +135,48 @@ try {
             throw 'Denoise did not preserve the original take and timeline position'
         }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         if ((Save-Manifest).tracks[0].clips[0].denoised) { throw 'Undo did not restore the original source' }
         Send-Shortcut '^+z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit redone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit redone'
         if ((Save-Manifest).tracks[0].clips[0].denoised.asset -ne $region.denoised.asset) {
             throw 'Redo did not restore the cleaned source'
         }
 
-        $header = (Wait-Node -Window OpenLab -Name 'Audio 2').Current.BoundingRectangle
+        $header = (Wait-Node -Window MUSBRY -Name 'Audio 2').Current.BoundingRectangle
         $namePoint = [Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2))
         Move-Pointer $namePoint -Secondary
         Press 'Rename track'
-        $null = Wait-Node -Window OpenLab -Name 'Track name' -TextEntry
+        $null = Wait-Node -Window MUSBRY -Name 'Track name' -TextEntry
         Send-Shortcut '^a'
         Send-Shortcut 'Vocal Doubles'
         Send-Shortcut '{ENTER}'
-        $null = Wait-Node -Window OpenLab -Name 'Track renamed'
+        $null = Wait-Node -Window MUSBRY -Name 'Track renamed'
         $renamed = Save-Manifest
         if ($renamed.tracks[1].name -ne 'Vocal Doubles' -or $renamed.tracks[1].id -ne $destination) {
             throw 'Renaming did not update the same track in the saved project'
         }
-        $header = (Wait-Node -Window OpenLab -Name 'Vocal Doubles').Current.BoundingRectangle
+        $header = (Wait-Node -Window MUSBRY -Name 'Vocal Doubles').Current.BoundingRectangle
         Move-Pointer ([Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2)))
         Send-Shortcut '{F2}'
-        $null = Wait-Node -Window OpenLab -Name 'Track name' -TextEntry
+        $null = Wait-Node -Window MUSBRY -Name 'Track name' -TextEntry
         Send-Shortcut '^a'
         Send-Shortcut 'Cancelled'
         Send-Shortcut '{ESC}'
         if ((Save-Manifest).tracks[1].name -ne 'Vocal Doubles') { throw 'Escape should cancel renaming' }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         if ((Save-Manifest).tracks[1].name -ne 'Audio 2') { throw 'Undo did not restore the track name' }
     }
 
     if ($ClipClipboard) {
         Move-Pointer $origin
         Send-Shortcut '^c'
-        $null = Wait-Node -Window OpenLab -Name 'Clip copied'
+        $null = Wait-Node -Window MUSBRY -Name 'Clip copied'
         Move-Pointer $sameTime
         Move-Pointer ([Drawing.Point]::new([int]($ruler.Left + 3 * 48 * $scale + 1), [int]($ruler.Top + $ruler.Height / 2)))
         Send-Shortcut '^v'
-        $null = Wait-Node -Window OpenLab -Name 'Clip pasted'
+        $null = Wait-Node -Window MUSBRY -Name 'Clip pasted'
         $keyboard = Save-Manifest
         $pastedClip = $keyboard.tracks[1].clips[0]
         if ($keyboard.tracks[0].clips.Count -ne 1 -or $keyboard.tracks[1].clips.Count -ne 1 -or
@@ -185,45 +185,45 @@ try {
             throw 'Keyboard paste did not place a new clip at the playhead on Audio 2'
         }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         if ((Save-Manifest).tracks[1].clips.Count -ne 0) { throw 'Undo did not remove the pasted clip' }
         Send-Shortcut '^+z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit redone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit redone'
         if ((Save-Manifest).tracks[1].clips[0].id -ne $pastedClip.id) { throw 'Redo did not restore the pasted clip' }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
 
         Move-Pointer $origin -Secondary
         Press 'Copy clip'
-        $null = Wait-Node -Window OpenLab -Name 'Clip copied'
+        $null = Wait-Node -Window MUSBRY -Name 'Clip copied'
         Move-Pointer ([Drawing.Point]::new([int]($ruler.Left + 5 * 48 * $scale + 1), $audioY)) -Secondary
         Press 'Paste clip here'
-        $null = Wait-Node -Window OpenLab -Name 'Clip pasted'
+        $null = Wait-Node -Window MUSBRY -Name 'Clip pasted'
         $context = Save-Manifest
         $pastedClip = $context.tracks[1].clips[0]
         if ($context.tracks[1].clips.Count -ne 1 -or $pastedClip.asset -ne $clip.asset -or
             [Math]::Abs($pastedClip.start / $context.sample_rate - 5) -gt 0.05) {
             throw 'Context paste used the playhead instead of the clicked lane position'
         }
-        $header = (Wait-Node -Window OpenLab -Name 'Audio 2').Current.BoundingRectangle
+        $header = (Wait-Node -Window MUSBRY -Name 'Audio 2').Current.BoundingRectangle
         Move-Pointer ([Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2))) -Secondary
         Press 'Duplicate track'
-        $null = Wait-Node -Window OpenLab -Name 'Track duplicated'
+        $null = Wait-Node -Window MUSBRY -Name 'Track duplicated'
         $duplicated = Save-Manifest
         $copy = $duplicated.tracks[2]
         if ($duplicated.tracks.Count -ne 4 -or $copy.name -ne 'Audio 2 copy' -or $copy.id -eq $destination -or
             $copy.clips[0].id -eq $pastedClip.id -or $copy.clips[0].asset -ne $clip.asset -or
-            $copy.clips[0].start -ne $pastedClip.start -or [Windows.Forms.Clipboard]::GetText() -notlike 'OpenLab clip *') {
+            $copy.clips[0].start -ne $pastedClip.start -or [Windows.Forms.Clipboard]::GetText() -notlike 'MUSBRY clip *') {
             throw 'Header duplication did not preserve timing and media, or it replaced the clip clipboard'
         }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         if ((Save-Manifest).tracks.Count -ne 3) { throw 'Undo did not remove the duplicate track' }
 
         $otherClip = [Drawing.Point]::new([int]($ruler.Left + 5.5 * 48 * $scale), $audioY)
         Move-Pointer $origin
         Move-Pointer $otherClip -Control
-        $null = Wait-Node -Window OpenLab -Name '2 clips selected'
+        $null = Wait-Node -Window MUSBRY -Name '2 clips selected'
         $shift = [int](48 * $scale)
         $shiftedOrigin = [Drawing.Point]::new($origin.X + $shift, $leadY)
         $shiftedOther = [Drawing.Point]::new($otherClip.X + $shift, $audioY)
@@ -241,10 +241,10 @@ try {
         Move-Pointer $shiftedOther -Control
         Move-Pointer $shiftedOther -Control
         Send-Shortcut '^c'
-        $null = Wait-Node -Window OpenLab -Name 'Clips copied'
+        $null = Wait-Node -Window MUSBRY -Name 'Clips copied'
         Move-Pointer ([Drawing.Point]::new([int]($ruler.Left + 4 * 48 * $scale + 1), [int]($ruler.Top + $ruler.Height / 2)))
         Send-Shortcut '^v'
-        $null = Wait-Node -Window OpenLab -Name 'Clips pasted'
+        $null = Wait-Node -Window MUSBRY -Name 'Clips pasted'
         $keyboard = Save-Manifest
         $keyboardLeft = $keyboard.tracks[0].clips[1]
         $keyboardRight = $keyboard.tracks[1].clips[1]
@@ -254,44 +254,44 @@ try {
             throw 'Keyboard group paste did not keep the lane offsets and spacing at the playhead'
         }
         Send-Shortcut '{DELETE}'
-        $null = Wait-Node -Window OpenLab -Name 'Clips deleted'
+        $null = Wait-Node -Window MUSBRY -Name 'Clips deleted'
         $deletedGroup = Save-Manifest
         if ($deletedGroup.tracks.Count -ne 3 -or $deletedGroup.tracks[0].clips.id -ne $left.id -or
             $deletedGroup.tracks[1].clips.id -ne $right.id) {
             throw 'Delete did not remove exactly the selected group'
         }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         $restoredGroup = Save-Manifest
         if ($restoredGroup.tracks[0].clips[1].id -ne $keyboardLeft.id -or
             $restoredGroup.tracks[1].clips[1].id -ne $keyboardRight.id) {
             throw 'One undo did not restore both deleted clips'
         }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         if ((Save-Manifest).tracks[0].clips.Count -ne 1) { throw 'Undo did not remove the group paste' }
 
         Move-Pointer $shiftedOrigin
         Move-Pointer $shiftedOther -Control
         Move-Pointer $shiftedOther -Control
         Send-Shortcut '^c'
-        $null = Wait-Node -Window OpenLab -Name 'Clip copied'
+        $null = Wait-Node -Window MUSBRY -Name 'Clip copied'
         Move-Pointer $shiftedOther -Control
         Move-Pointer $shiftedOrigin -Secondary
         Press 'Copy selected clips'
-        $null = Wait-Node -Window OpenLab -Name 'Clips copied'
+        $null = Wait-Node -Window MUSBRY -Name 'Clips copied'
         Move-Pointer ([Drawing.Point]::new([int]($ruler.Left + 5 * 48 * $scale + 1), $leadY)) -Secondary
         Press 'Paste clips here'
-        $null = Wait-Node -Window OpenLab -Name 'Clips pasted'
+        $null = Wait-Node -Window MUSBRY -Name 'Clips pasted'
         $context = Save-Manifest
         if ($context.tracks[1].clips[1].start - $context.tracks[0].clips[1].start -ne $spacing -or
             [Math]::Abs($context.tracks[0].clips[1].start / $context.sample_rate - 5) -gt 0.05) {
             throw 'Context group paste did not use the clicked position while keeping clip spacing'
         }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         $unmovedGroup = Save-Manifest
         if ($unmovedGroup.tracks[0].clips[0].start -ne $clip.start -or
             $unmovedGroup.tracks[1].clips[0].start -ne $pastedClip.start) {
@@ -316,7 +316,7 @@ try {
         throw 'The clip did not move to the destination at the expected time'
     }
     Send-Shortcut '^z'
-    $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+    $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
     $undone = Save-Manifest
     if ($undone.tracks[0].clips[0].id -ne $clip.id -or $undone.tracks[1].clips.Count -ne 0) {
         throw 'Ctrl+Z did not move the clip back'
@@ -328,43 +328,43 @@ try {
         throw 'A straight vertical drag should keep the clip at its original time'
     }
     Send-Shortcut '{DELETE}'
-    $null = Wait-Node -Window OpenLab -Name 'Clip deleted'
+    $null = Wait-Node -Window MUSBRY -Name 'Clip deleted'
     $deletedClip = Save-Manifest
     if ($deletedClip.tracks.Count -ne 3 -or $deletedClip.tracks[1].clips.Count -ne 0) {
         throw 'Delete did not remove only the selected clip'
     }
     Send-Shortcut '^z'
-    $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+    $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
     if ((Save-Manifest).tracks[1].clips[0].id -ne $clip.id) { throw 'Undo did not restore the deleted clip' }
 
-    $header = (Wait-Node -Window OpenLab -Name 'Audio 2').Current.BoundingRectangle
+    $header = (Wait-Node -Window MUSBRY -Name 'Audio 2').Current.BoundingRectangle
     Move-Pointer ([Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2)))
     Send-Shortcut '{DELETE}'
-    $null = Wait-Node -Window OpenLab -Name 'Track deleted'
+    $null = Wait-Node -Window MUSBRY -Name 'Track deleted'
     $deleted = Save-Manifest
     if ($deleted.tracks.Count -ne 2 -or $destination -in $deleted.tracks.id -or
         !(Test-Path -LiteralPath (Join-Path $project "Media/$($clip.asset).wav"))) {
         throw 'Delete did not remove only the track and its arrangement contents'
     }
     Send-Shortcut '^z'
-    $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+    $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
     $restored = Save-Manifest
     if ($restored.tracks[1].id -ne $destination -or $restored.tracks[1].clips[0].id -ne $clip.id) {
         throw 'Ctrl+Z did not restore the deleted track and clip'
     }
     Send-Shortcut '^+z'
-    $null = Wait-Node -Window OpenLab -Name 'Edit redone'
+    $null = Wait-Node -Window MUSBRY -Name 'Edit redone'
     if ((Save-Manifest).tracks.Count -ne 2) { throw 'Redo did not remove the track again' }
 
     if ($TrackTools) {
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
-        $header = (Wait-Node -Window OpenLab -Name 'Audio 2').Current.BoundingRectangle
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
+        $header = (Wait-Node -Window MUSBRY -Name 'Audio 2').Current.BoundingRectangle
         Move-Pointer ([Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2)))
         Send-Shortcut '^c'
-        $null = Wait-Node -Window OpenLab -Name 'Track copied'
+        $null = Wait-Node -Window MUSBRY -Name 'Track copied'
         Send-Shortcut '^v'
-        $null = Wait-Node -Window OpenLab -Name 'Track pasted'
+        $null = Wait-Node -Window MUSBRY -Name 'Track pasted'
         $pasted = Save-Manifest
         $copy = $pasted.tracks[2]
         if ($pasted.tracks.Count -ne 4 -or $copy.name -ne 'Audio 2 copy' -or
@@ -372,14 +372,14 @@ try {
             throw 'The pasted track did not get its own clip with shared source media'
         }
 
-        $header = (Wait-Node -Window OpenLab -Name 'Audio 2 copy').Current.BoundingRectangle
+        $header = (Wait-Node -Window MUSBRY -Name 'Audio 2 copy').Current.BoundingRectangle
         $from = [Drawing.Point]::new([int]($header.Left + $header.Width / 2), [int]($header.Top + $header.Height / 2))
         Move-Pointer $from ([Drawing.Point]::new($from.X, [int]($ruler.Bottom + 10 * $scale)))
         if ((Save-Manifest).tracks[0].id -ne $copy.id) { throw 'Dragging the header did not move the pasted track above the original' }
 
         Move-Pointer $origin
         Press 'Clip controls'
-        $paint = (Wait-Node -Window OpenLab -Name 'Paint repeats').Current.BoundingRectangle
+        $paint = (Wait-Node -Window MUSBRY -Name 'Paint repeats').Current.BoundingRectangle
         Move-Pointer ([Drawing.Point]::new([int]($paint.Left + $paint.Width / 2), [int]($paint.Top + $paint.Height / 2)))
         $through = [Drawing.Point]::new([int]($ruler.Left + 7.2 * 48 * $scale), $leadY)
         Move-Pointer $origin $through -Secondary
@@ -391,15 +391,15 @@ try {
             throw ('Right-drag did not paint contiguous repeats. ' + ($afterPaint.start -join ','))
         }
         Send-Shortcut '^z'
-        $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+        $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
         if ((Save-Manifest).tracks[0].clips.Count -ne 1) { throw 'Undo did not remove the whole brush stroke' }
         Press 'Clip controls'
 
         Press 'Add track'
         Press 'Drum track'
-        $null = Wait-Node -Window OpenLab -Name 'Kick step 16'
+        $null = Wait-Node -Window MUSBRY -Name 'Kick step 16'
         Start-Sleep -Milliseconds 400
-        $rack = (Wait-Node -Window OpenLab -Name 'Drum sequencer').Current.BoundingRectangle
+        $rack = (Wait-Node -Window MUSBRY -Name 'Drum sequencer').Current.BoundingRectangle
         $grip = [Drawing.Point]::new([int]($rack.Right - 3 * $scale), [int]($rack.Bottom - 3 * $scale))
         if ($rack.Width -lt 300 -or $rack.Height -lt 120) { throw "Invalid drum rack bounds $rack" }
         Move-Pointer $grip ([Drawing.Point]::new([int]($grip.X + 440 * $scale), $grip.Y))
@@ -416,7 +416,7 @@ try {
     throw
 } finally {
     Stop-App
-    if (($TrackTools -or $ClipClipboard) -and [Windows.Forms.Clipboard]::GetText() -match '^OpenLab (track|clip) ') {
+    if (($TrackTools -or $ClipClipboard) -and [Windows.Forms.Clipboard]::GetText() -match '^MUSBRY (track|clip) ') {
         if ($clipboard) { [Windows.Forms.Clipboard]::SetDataObject($clipboard, $true) }
         else { [Windows.Forms.Clipboard]::Clear() }
     }

@@ -1,6 +1,6 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/live-' + [Guid]::NewGuid())),
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('MUSBRY/qa/live-' + [Guid]::NewGuid())),
     [int]$ProjectRate,
     [int]$SourceRate,
     [string]$InputDevice,
@@ -14,9 +14,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $dir = (New-Item -ItemType Directory -Path $Artifacts).FullName
-$env:OPENLAB_PREFERENCES_DIR = Join-Path $dir 'Preferences'
-$project = Join-Path $dir 'Live Transport.openlab'
-$manifest = Join-Path $project 'Project.openlab'
+$env:MUSBRY_PREFERENCES_DIR = Join-Path $dir 'Preferences'
+$project = Join-Path $dir 'Live Transport.musbry'
+$manifest = Join-Path $project 'Project.musbry'
 $source = Join-Path $dir 'Backing.wav'
 $recordingStatus = if ($InputDevice) { 'Recording from the selected audio input' } else { 'Recording from the Windows default input' }
 if ([bool]$InputDevice -ne [bool]$OutputDevice) { throw 'Supply both InputDevice and OutputDevice to test explicit routing' }
@@ -43,7 +43,7 @@ function Get-StudioForeground {
 }
 
 function Set-StudioToggle([string]$Name, [bool]$Enabled) {
-    $control = Wait-Node -Window OpenLab -Name $Name
+    $control = Wait-Node -Window MUSBRY -Name $Name
     $pattern = $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     $expected = if ($Enabled) { 'On' } else { 'Off' }
     if ($pattern.Current.ToggleState.ToString() -ne $expected) {
@@ -57,7 +57,7 @@ function Set-StudioToggle([string]$Name, [bool]$Enabled) {
 }
 
 function Move-Playhead([double]$Seconds, [double]$DragFrom = -1) {
-    $ruler = Wait-Node -Window OpenLab -Name 'Seek on timeline'
+    $ruler = Wait-Node -Window MUSBRY -Name 'Seek on timeline'
     if (!$ruler.Current.IsEnabled) { throw 'The timeline ruler is disabled' }
     $bounds = $ruler.Current.BoundingRectangle
     $scale = [LiveTransportPointer]::GetDpiForWindow((Get-StudioForeground)) / 96.0
@@ -83,9 +83,9 @@ function Move-Playhead([double]$Seconds, [double]$DragFrom = -1) {
 }
 
 function Select-AudioChoice([string]$Control, [string]$Choice) {
-    $combo = Wait-Node -Window OpenLab -Name $Control -ControlType ([System.Windows.Automation.ControlType]::ComboBox)
+    $combo = Wait-Node -Window MUSBRY -Name $Control -ControlType ([System.Windows.Automation.ControlType]::ComboBox)
     $combo.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $node = Wait-Node -Window OpenLab -Name $Choice
+    $node = Wait-Node -Window MUSBRY -Name $Choice
     $pattern = $null
     if ($node.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
         $pattern.Invoke()
@@ -101,20 +101,20 @@ function Select-AudioChoice([string]$Control, [string]$Choice) {
 }
 
 function Read-Level([string]$Meter) {
-    $label = (Wait-Node -Window OpenLab -Name "$Meter peak meter, left " -Prefix).Current.Name
+    $label = (Wait-Node -Window MUSBRY -Name "$Meter peak meter, left " -Prefix).Current.Name
     if ($label -match 'left (-?[\d.]+) dBFS') { return [double]$Matches[1] }
     return -120.0
 }
 
 function Set-MonitorCorrection([int]$Percent) {
-    $amount = Wait-Node -Window OpenLab -Name 'Correction amount'
+    $amount = Wait-Node -Window MUSBRY -Name 'Correction amount'
     $amount.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue($Percent)
-    $null = Wait-Node -Window OpenLab -Name "$Percent% live correction"
+    $null = Wait-Node -Window MUSBRY -Name "$Percent% live correction"
 }
 
 function Enable-TestMonitoring {
     Set-StudioToggle 'Live OpenTune' $true
-    $level = Wait-Node -Window OpenLab -Name 'Monitor level'
+    $level = Wait-Node -Window MUSBRY -Name 'Monitor level'
     $level.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue(-36)
     Press 'Hard snap'
 }
@@ -141,8 +141,8 @@ try {
             }
         }
         Press 'Apply devices'
-        $null = Wait-Node -Window OpenLab -Name 'Audio settings saved'
-        $savedPath = Join-Path $env:OPENLAB_PREFERENCES_DIR 'audio-devices.json'
+        $null = Wait-Node -Window MUSBRY -Name 'Audio settings saved'
+        $savedPath = Join-Path $env:MUSBRY_PREFERENCES_DIR 'audio-devices.json'
         $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
         if ($InputDevice -and (!$saved.input_id -or !$saved.output_id -or $saved.mono_channel -ne $MonoChannel)) { throw 'Explicit routing was not saved' }
         if ($LowBuffers -and ($saved.input_buffer -ne 1 -or $saved.output_buffer -ne 1)) { throw 'Lowest buffers were not saved' }
@@ -150,7 +150,7 @@ try {
         $script:app = Start-Process -FilePath $exe -PassThru
         Press 'Audio settings'
         foreach ($entry in $choices.GetEnumerator()) {
-            $combo = Wait-Node -Window OpenLab -Name $entry.Key -ControlType ([System.Windows.Automation.ControlType]::ComboBox)
+            $combo = Wait-Node -Window MUSBRY -Name $entry.Key -ControlType ([System.Windows.Automation.ControlType]::ComboBox)
             $value = $combo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
             if ($value.Current.Value -ne $entry.Value) { throw "Restart lost the selection for $($entry.Key)" }
         }
@@ -159,15 +159,15 @@ try {
         Press 'Cancel'
     }
     Press 'New project'
-    Choose-File 'Create an OpenLab project' $project
-    $null = Wait-Node -Window OpenLab -Name 'Project created'
+    Choose-File 'Create a MUSBRY project' $project
+    $null = Wait-Node -Window MUSBRY -Name 'Project created'
     $empty = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     if ($ProjectRate -and $ProjectRate -ne $empty.sample_rate) {
         Stop-App
         $empty.sample_rate = $ProjectRate
         [IO.File]::WriteAllText($manifest, ($empty | ConvertTo-Json -Depth 10))
         $script:app = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $manifest) -PassThru
-        $null = Wait-Node -Window OpenLab -Name 'Project opened'
+        $null = Wait-Node -Window MUSBRY -Name 'Project opened'
     }
     $rate = [int]$empty.sample_rate
     if (!$SourceRate) { $SourceRate = $rate }
@@ -191,22 +191,22 @@ try {
     } finally { $writer.Dispose() }
     Press 'Import WAV'
     Choose-File 'Import WAV' $source
-    $null = Wait-Node -Window OpenLab -Name 'WAV imported' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name 'WAV imported' -Prefix
     Press 'Save'
-    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    $null = Wait-Node -Window MUSBRY -Name 'Project saved'
     $initial = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     $backingAsset = $initial.assets.PSObject.Properties[$initial.tracks[0].clips[0].asset].Value
     if ($backingAsset.frames -ne (20 * $rate)) { throw 'The imported backing duration changed' }
     $mute = "Mute $($initial.tracks[0].name)"
 
     Press 'Play'
-    $null = Wait-Node -Window OpenLab -Name 'Playing'
+    $null = Wait-Node -Window MUSBRY -Name 'Playing'
     Move-Playhead 6
     Start-Sleep -Milliseconds 350
-    $null = Wait-Node -Window OpenLab -Name '00:06.' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name '00:06.' -Prefix
     Move-Playhead 1 -DragFrom 6
     Start-Sleep -Milliseconds 260
-    $null = Wait-Node -Window OpenLab -Name '00:01.' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name '00:01.' -Prefix
     $playing = Read-Level 'Stereo'
     if ($playing -lt -24) { throw 'The backing tone did not play after the live seek' }
 
@@ -216,40 +216,40 @@ try {
     if ((Read-Level 'Stereo') -lt ($playing + 2.0)) { throw 'The live clip track gain edit did not affect output' }
     Press 'Add track'
     Press 'Audio track'
-    $null = Wait-Node -Window OpenLab -Name 'Track added'
+    $null = Wait-Node -Window MUSBRY -Name 'Track added'
     if ((Read-Level 'Stereo') -lt -24) { throw 'The structural edit interrupted normal playback' }
     Press 'FX rack'
     Press 'Factory chains'
     Press 'midwxst'
-    $null = Wait-Node -Window OpenLab -Name 'Digital Compressor'
+    $null = Wait-Node -Window MUSBRY -Name 'Digital Compressor'
     Press 'Undo'
-    $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+    $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
     if ((Read-Level 'Stereo') -lt -24) { throw 'Playback stopped during FX edits' }
     Press 'Stop'
-    $null = Wait-Node -Window OpenLab -Name 'Playback ended'
+    $null = Wait-Node -Window MUSBRY -Name 'Playback ended'
     Press 'Rewind'
-    $null = Wait-Node -Window OpenLab -Name '00:00.000'
+    $null = Wait-Node -Window MUSBRY -Name '00:00.000'
     Move-Playhead 2
-    $null = Wait-Node -Window OpenLab -Name '00:02.' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name '00:02.' -Prefix
 
     if ($OpenTune) {
         $media = Join-Path $project 'Media'
         $before = @(Get-ChildItem -LiteralPath $media -Filter '*.wav').Count
         Enable-TestMonitoring
-        $null = Wait-Node -Window OpenLab -Name 'Live OpenTune active'
+        $null = Wait-Node -Window MUSBRY -Name 'Live OpenTune active'
         if ($LiveFx) {
             Press 'FX rack'
             Press 'Factory chains'
             Press 'Laroi Preset'
-            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 7 active"
+            $null = Wait-Node -Window MUSBRY -Name "Live FX $([char]0xb7) 7 active"
             Press 'Bypass'
-            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 6 active"
+            $null = Wait-Node -Window MUSBRY -Name "Live FX $([char]0xb7) 6 active"
             Press 'Enable'
-            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 7 active"
+            $null = Wait-Node -Window MUSBRY -Name "Live FX $([char]0xb7) 7 active"
             Press 'Vocal pitch'
         }
         if ($LowBuffers) {
-            $previewBuffers = (Wait-Node -Window OpenLab -Name 'Live buffers' -Prefix).Current.Name
+            $previewBuffers = (Wait-Node -Window MUSBRY -Name 'Live buffers' -Prefix).Current.Name
             if ($previewBuffers -match 'unavailable') { throw "Preview reported $previewBuffers" }
             Write-Output "Preview $previewBuffers"
         }
@@ -259,19 +259,19 @@ try {
         }
     }
     Press 'Record'
-    $null = Wait-Node -Window OpenLab -Name $recordingStatus
+    $null = Wait-Node -Window MUSBRY -Name $recordingStatus
     if ($OpenTune) {
-        $null = Wait-Node -Window OpenLab -Name '36% live correction'
+        $null = Wait-Node -Window MUSBRY -Name '36% live correction'
         if ($LiveFx) {
-            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 7 active"
+            $null = Wait-Node -Window MUSBRY -Name "Live FX $([char]0xb7) 7 active"
             Set-StudioToggle 'Monitor track FX' $false
-            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 0 active"
-            $null = Wait-Node -Window OpenLab -Name '36% live correction'
+            $null = Wait-Node -Window MUSBRY -Name "Live FX $([char]0xb7) 0 active"
+            $null = Wait-Node -Window MUSBRY -Name '36% live correction'
             Set-StudioToggle 'Monitor track FX' $true
-            $null = Wait-Node -Window OpenLab -Name "Live FX $([char]0xb7) 7 active"
+            $null = Wait-Node -Window MUSBRY -Name "Live FX $([char]0xb7) 7 active"
         }
         if ($LowBuffers) {
-            $recordBuffers = (Wait-Node -Window OpenLab -Name 'Live buffers' -Prefix).Current.Name
+            $recordBuffers = (Wait-Node -Window MUSBRY -Name 'Live buffers' -Prefix).Current.Name
             if ($recordBuffers -ne $previewBuffers) { throw "Record changed the device periods. Preview: $previewBuffers. Record: $recordBuffers" }
             Write-Output "Record $recordBuffers"
         }
@@ -286,7 +286,7 @@ try {
     $muted = Read-Level 'Backing'
     if ($muted -gt ($backing - 10)) { throw 'Track mute did not quiet the backing during recording' }
     Press 'Mix console'
-    $null = Wait-Node -Window OpenLab -Name 'Mute applies to backing playback until recording stops.'
+    $null = Wait-Node -Window MUSBRY -Name 'Mute applies to backing playback until recording stops.'
     Set-StudioToggle $mute $false
     Start-Sleep -Milliseconds 360
     $restored = Read-Level 'Backing'
@@ -294,18 +294,18 @@ try {
         throw "The backing did not return when unmuted in the console. Levels $backing / $muted / $restored."
     }
     Press 'Arrangement'
-    $null = Wait-Node -Window OpenLab -Name 'Seek on timeline'
+    $null = Wait-Node -Window MUSBRY -Name 'Seek on timeline'
     Set-StudioToggle $mute $true
     if ($OpenTune) {
         Set-StudioToggle 'Live OpenTune' $false
         Set-StudioToggle 'Live OpenTune' $true
-        $null = Wait-Node -Window OpenLab -Name '83% live correction'
+        $null = Wait-Node -Window MUSBRY -Name '83% live correction'
     }
     Start-Sleep -Milliseconds 180
     Press 'Stop'
-    $null = Wait-Node -Window OpenLab -Name 'Recording saved' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name 'Recording saved' -Prefix
     Press 'Save'
-    $null = Wait-Node -Window OpenLab -Name 'Project saved'
+    $null = Wait-Node -Window MUSBRY -Name 'Project saved'
     $doc = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     if ($doc.tracks.Count -ne 2 -or $doc.tracks[0].gain_db -ne 3 -or $doc.tracks[0].muted -or $doc.tracks[1].clips.Count -ne 1) {
         throw 'Live edits, temporary mute or recorded take were not persisted as expected'
@@ -330,20 +330,20 @@ try {
     "Input fixture: $SourceRate Hz. Project and recorded take: $rate Hz. Captured $($asset.frames) frames."
     "Backing before mute: $backing dBFS. During mute: $muted dBFS."
     if ($OpenTune) {
-        $emptyPath = Join-Path $dir 'Monitor Only.openlab'
+        $emptyPath = Join-Path $dir 'Monitor Only.musbry'
         Press 'New project'
-        Choose-File 'Create an OpenLab project' $emptyPath
-        $null = Wait-Node -Window OpenLab -Name 'Project created'
+        Choose-File 'Create a MUSBRY project' $emptyPath
+        $null = Wait-Node -Window MUSBRY -Name 'Project created'
         Press 'Record'
-        $null = Wait-Node -Window OpenLab -Name $recordingStatus
+        $null = Wait-Node -Window MUSBRY -Name $recordingStatus
         Enable-TestMonitoring
-        $null = Wait-Node -Window OpenLab -Name '100% live correction'
+        $null = Wait-Node -Window MUSBRY -Name '100% live correction'
         Start-Sleep -Milliseconds 450
         Press 'Stop'
-        $null = Wait-Node -Window OpenLab -Name 'Recording saved' -Prefix
+        $null = Wait-Node -Window MUSBRY -Name 'Recording saved' -Prefix
         Press 'Save'
-        $null = Wait-Node -Window OpenLab -Name 'Project saved'
-        $song = Get-Content -LiteralPath (Join-Path $emptyPath 'Project.openlab') -Raw | ConvertFrom-Json
+        $null = Wait-Node -Window MUSBRY -Name 'Project saved'
+        $song = Get-Content -LiteralPath (Join-Path $emptyPath 'Project.musbry') -Raw | ConvertFrom-Json
         if ($song.tracks.Count -ne 1 -or $song.tracks[0].clips.Count -ne 1 -or $song.tracks[0].clips[0].processed) {
             throw 'Recording without backing did not produce a single dry clip'
         }

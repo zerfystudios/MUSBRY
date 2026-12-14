@@ -4,7 +4,7 @@
 
 | Crate | Responsibility |
 | --- | --- |
-| `openlab-app` | Native project studio, timeline, file dialogs and the legacy audio-check mode. Owns user input and operation handles. |
+| `openlab-app` | Native project studio, timeline, file dialogs and the audio-check mode. Builds the `musbry` desktop executable. |
 | `openlab-engine` | WASAPI adapter, bounded capture and playback queues, shared block mixer, WAV export and diagnostic binary. |
 | `openlab-project` | Versioned JSON manifest, autosave snapshots, portable disk assets, streamed WAV reads and checkpointed recording I/O. |
 | `openlab-host` | Separate plugin probe supervisor and disposable worker processes. |

@@ -1,6 +1,6 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/project-identity-' + [Guid]::NewGuid()))
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('MUSBRY/qa/project-identity-' + [Guid]::NewGuid()))
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,9 +8,9 @@ $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $null = New-Item -ItemType Directory -Path $Artifacts
 $artifacts = (Resolve-Path -LiteralPath $Artifacts).Path
-$env:OPENLAB_PREFERENCES_DIR = Join-Path $artifacts 'Preferences'
-$projectPath = Join-Path $artifacts 'Project Identity.openlab'
-$manifest = Join-Path $projectPath 'Project.openlab'
+$env:MUSBRY_PREFERENCES_DIR = Join-Path $artifacts 'Preferences'
+$projectPath = Join-Path $artifacts 'Project Identity.musbry'
+$manifest = Join-Path $projectPath 'Project.musbry'
 $first = Join-Path $artifacts 'First arrangement.wav'
 $second = Join-Path $artifacts 'Second arrangement.wav'
 
@@ -80,7 +80,7 @@ public static class IdentityFixture {
 
 function Save-Manifest {
     Press -Name 'Save'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Project saved'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Project saved'
     Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
 }
 
@@ -93,23 +93,23 @@ function Assert-Identity {
 }
 
 function Read-TempoControl {
-    $control = Wait-Node -Window 'OpenLab' -Name 'Project tempo'
+    $control = Wait-Node -Window 'MUSBRY' -Name 'Project tempo'
     $control.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
 }
 
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press -Name 'New project'
-    Choose-File -Window 'Create an OpenLab project' -Path $projectPath
-    $null = Wait-Node -Window 'OpenLab' -Name 'Project created'
+    Choose-File -Window 'Create a MUSBRY project' -Path $projectPath
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Project created'
     Press -Name 'Import WAV'
     Choose-File -Window 'Import WAV' -Path $first
-    $status = (Wait-Node -Window 'OpenLab' -Name 'WAV imported' -Prefix).Current.Name
+    $status = (Wait-Node -Window 'MUSBRY' -Name 'WAV imported' -Prefix).Current.Name
     if ($status -notmatch '11[1-3] BPM.*A minor') { throw "Unexpected first import result '$status'" }
     $initial = Save-Manifest
     Assert-Identity -Song $initial -Tracks 1
     if ((Read-TempoControl).Current.Value -ne $initial.tempo_bpm) { throw 'The transport did not show the detected BPM' }
-    $null = Wait-Node -Window 'OpenLab' -Name 'Project key'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Project key'
     $clip = $initial.tracks[0].clips[0]
     $asset = $initial.assets.PSObject.Properties[$clip.asset].Value
     $expectedFrames = [math]::Floor((20 * 60 / 112 + 0.27) * 48000) * $initial.sample_rate / 48000
@@ -118,18 +118,18 @@ try {
     }
 
     Press -Name 'Undo'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Edit undone'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Edit undone'
     $undone = Save-Manifest
     if ($undone.tempo_bpm -ne 120 -or $undone.key -or $undone.first_wav_import_done -or $undone.tracks.Count -ne 0) {
         throw 'Undo did not restore the pre-import project settings and track count'
     }
     Press -Name 'Redo'
-    $null = Wait-Node -Window 'OpenLab' -Name 'Edit redone'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Edit redone'
     Assert-Identity -Song (Save-Manifest) -Tracks 1
 
     Press -Name 'Import WAV'
     Choose-File -Window 'Import WAV' -Path $second
-    $null = Wait-Node -Window 'OpenLab' -Name 'WAV imported'
+    $null = Wait-Node -Window 'MUSBRY' -Name 'WAV imported'
     Assert-Identity -Song (Save-Manifest) -Tracks 2
 } finally {
     Stop-App
@@ -138,14 +138,14 @@ try {
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press -Name 'Open project'
-    Choose-File -Window 'Open Project.openlab' -Path $manifest
-    $null = Wait-Node -Window 'OpenLab' -Name 'Project opened'
+    Choose-File -Window 'Open MUSBRY project' -Path $manifest
+    $null = Wait-Node -Window 'MUSBRY' -Name 'Project opened'
     if ((Read-TempoControl).Current.Value -ne $initial.tempo_bpm) { throw 'The transport did not restore the saved BPM' }
     Assert-Identity -Song (Save-Manifest) -Tracks 2
     (Read-TempoControl).SetValue(115)
     Press -Name 'Project key'
     Press -Name 'C major'
-    $null = Wait-Node -Window 'OpenLab' -Name ('Project key ' + [char]0xb7 + ' C major')
+    $null = Wait-Node -Window 'MUSBRY' -Name ('Project key ' + [char]0xb7 + ' C major')
     $override = Save-Manifest
     if ($override.tempo_bpm -ne 115 -or $override.key.root -ne 0 -or $override.key.mode -ne 'major') {
         throw 'The transport did not save the manual BPM and key edits'

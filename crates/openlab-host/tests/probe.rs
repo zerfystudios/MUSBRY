@@ -12,7 +12,7 @@ fn rejects_non_pe_and_32_bit_modules_in_the_worker() {
         .as_nanos();
     let path =
         std::env::temp_dir().join(format!("openlab-bad-{}-{nonce}.clap", std::process::id()));
-    let binary = env!("CARGO_BIN_EXE_openlab-plugin-probe");
+    let binary = env!("CARGO_BIN_EXE_musbry-plugin-probe");
     let probe = || {
         Command::new(binary)
             .arg("probe")
@@ -50,7 +50,7 @@ fn failed_render_publishes_no_wav_and_preserves_existing_output() {
     source.write([0.2, 0.1]).unwrap();
     source.finish().unwrap();
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_openlab-plugin-probe"))
+        Command::new(env!("CARGO_BIN_EXE_musbry-plugin-probe"))
             .arg("render")
             .arg(&plugin)
             .arg(&input)

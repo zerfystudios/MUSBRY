@@ -1,19 +1,21 @@
 param(
     [string]$ReleaseDirectory = (Join-Path $PSScriptRoot '../target/release'),
-    [string]$Destination = (Join-Path $PSScriptRoot '../target/OpenLab-Windows-x64-preview.zip')
+    [string]$Destination = (Join-Path $PSScriptRoot '../target/MUSBRY-Windows-x64-preview.zip')
 )
 $ErrorActionPreference = 'Stop'
 $zip = [IO.Path]::GetFullPath($Destination)
 if (Test-Path -LiteralPath $zip) { throw "Choose a new archive name. Already exists: $zip" }
-$stage = Join-Path ([IO.Path]::GetTempPath()) ('openlab-preview-' + [Guid]::NewGuid())
+$stage = Join-Path ([IO.Path]::GetTempPath()) ('musbry-preview-' + [Guid]::NewGuid())
 $stage = (New-Item -ItemType Directory -Path $stage).FullName
 try {
-    foreach ($name in @('openlab.exe','openlab-audio-check.exe','openlab-plugin-probe.exe')) {
+    foreach ($name in @('musbry.exe','musbry-audio-check.exe','musbry-plugin-probe.exe')) {
         Copy-Item -LiteralPath (Join-Path $ReleaseDirectory $name) -Destination $stage
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../README.md') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../docs/preview-notes.txt') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../docs') -Destination $stage -Recurse
+    $brand = New-Item -ItemType Directory -Path (Join-Path $stage 'assets/brand') -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../assets/brand/musbry-256.png') -Destination $brand.FullName
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../Cargo.lock') -Destination $stage
     Push-Location (Join-Path $PSScriptRoot '..')
     try {
@@ -40,7 +42,7 @@ try {
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {
     $resolved = [IO.Path]::GetFullPath($stage)
-    if ((Split-Path $resolved -Parent) -eq ([IO.Path]::GetTempPath()).TrimEnd('\') -and (Split-Path $resolved -Leaf) -match '^openlab-preview-[0-9a-f-]{36}$') {
+    if ((Split-Path $resolved -Parent) -eq ([IO.Path]::GetTempPath()).TrimEnd('\') -and (Split-Path $resolved -Leaf) -match '^musbry-preview-[0-9a-f-]{36}$') {
         Remove-Item -LiteralPath $resolved -Recurse -Force
     }
 }

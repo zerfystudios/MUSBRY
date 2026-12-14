@@ -29,7 +29,7 @@ impl IHostApplicationTrait for Host {
             return s::kInvalidArgument;
         }
         let mut value = [0; 128];
-        for (dst, src) in value.iter_mut().zip("OpenLab Audio Check".encode_utf16()) {
+        for (dst, src) in value.iter_mut().zip("MUSBRY Audio Check".encode_utf16()) {
             *dst = src;
         }
         // VST3 supplies writable space for exactly one String128.

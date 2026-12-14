@@ -5,7 +5,7 @@ use openlab_core::TrackKind;
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Theme {
     #[default]
-    OpenLab,
+    Musbry,
     Midnight,
     Analog,
     Black,
@@ -16,7 +16,7 @@ pub enum Theme {
     Logistical,
 }
 pub const THEMES: [(Theme, &str); 9] = [
-    (Theme::OpenLab, "OpenLab"),
+    (Theme::Musbry, "MUSBRY"),
     (Theme::Midnight, "Midnight Blue"),
     (Theme::Analog, "Analog Studio"),
     (Theme::Black, "Pure Black"),
@@ -305,7 +305,7 @@ impl Colors {
 impl Theme {
     pub fn colors(self) -> Colors {
         let (canvas, surface, raised, border, accent) = match self {
-            Self::OpenLab => {
+            Self::Musbry => {
                 return Colors {
                     theme: self,
                     canvas: CANVAS,
@@ -348,16 +348,15 @@ impl Theme {
     pub fn load() -> Self {
         use std::io::Read;
         let mut name = String::new();
-        if let Some(path) = Self::path()
-            && let Ok(file) = std::fs::File::open(path)
+        if let Ok(file) = crate::preferences::open("studio-theme.txt")
             && file.take(64).read_to_string(&mut name).is_ok()
         {
             return THEMES
                 .iter()
                 .find(|(_, n)| *n == name)
-                .map_or(Self::OpenLab, |t| t.0);
+                .map_or(Self::Musbry, |t| t.0);
         }
-        Self::OpenLab
+        Self::Musbry
     }
     pub fn save(self) -> anyhow::Result<()> {
         use std::io::Write;
@@ -437,7 +436,7 @@ fn sleeve(p: &egui::Painter, r: Rect) {
     painter.text(
         pos(0.045, 0.18),
         Align2::LEFT_CENTER,
-        "OPENLAB  /  STARTER SESSION",
+        "MUSBRY  /  STARTER SESSION",
         FontId::monospace(12.0),
         C::from_rgb(215, 202, 255),
     );

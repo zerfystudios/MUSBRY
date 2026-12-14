@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "openlab"
+name = "musbry"
 path = "src/main.rs"
 
 [dependencies]

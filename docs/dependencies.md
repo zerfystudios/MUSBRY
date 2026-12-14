@@ -12,13 +12,13 @@
 | Symphonia, rubato, rustfft, serde, tracing, midir/midly | Evaluate decoding, rate conversion, transforms, schemas, off-RT logging and MIDI when those paths are introduced. | Audit pinned versions and optional codec/backend features before adoption. |
 | Rubber Band or alternative, Basic Pitch, RNNoise, DeepFilterNet, Demucs candidates, ONNX Runtime | Evaluate stretch quality, transcription, noise and separation on licensed reference audio, with measured CPU/GPU and memory requirements. | Pin and review code, native runtime, model weights and assets independently. Rubber Band redistribution, Demucs weights, seven-stem quality and model consent remain unresolved. |
 
-OpenLab's proposed core license is AGPL-3.0-or-later. Final selection and any commercial plugin exception require owner/legal review before repository publication. The public release also needs a dependency notice report/SBOM, font and asset attribution, trademark clearance, contribution and security policies, and reproducible signed packaging. The M0 source tree is local.
+MUSBRY's proposed core license is AGPL-3.0-or-later. Final selection and any commercial plugin exception require owner/legal review before repository publication. The public release also needs a dependency notice report/SBOM, font and asset attribution, trademark clearance, contribution and security policies, and reproducible signed packaging. The M0 source tree is local.
 
 `deny.toml` checks RustSec advisories and an allowlist of upstream dependency licenses for Windows x64. This gate covers the locked Cargo graph. Release review also covers bundled content, provenance, and third-party obligations. The initial audit caught RustSec advisory [RUSTSEC-2026-0190](https://rustsec.org/advisories/RUSTSEC-2026-0190.html) on anyhow 1.0.102. The workspace upgraded to 1.0.105.
 
 ## M1 additions
 
-OpenLab pins a local copy of CPAL 0.18.1 for a scoped WASAPI change. Explicit period requests use the device's mix format and `IAudioClient3`. If the driver rejects the request, OpenLab reopens the stream with the legacy default. Default streams and diagnostic loopback retain the upstream path. Preview packaging includes the upstream Apache-2.0 license and the provenance notice. [Microsoft low-latency audio](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/low-latency-audio)
+MUSBRY pins a local copy of CPAL 0.18.1 for a scoped WASAPI change. Explicit period requests use the device's mix format and `IAudioClient3`. If the driver rejects the request, MUSBRY reopens the stream with the legacy default. Default streams and diagnostic loopback retain the upstream path. Preview packaging includes the upstream Apache-2.0 license and the provenance notice. [Microsoft low-latency audio](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/low-latency-audio)
 
 | Dependency | Use |
 | --- | --- |
@@ -35,9 +35,9 @@ The monophonic pitch estimator is an original implementation of a normalized dif
 
 ## Vocal production additions
 
-OpenPitch uses audio-stretch 0.1.0 (MIT), NeoDSP's Rust port of Signalsmith Stretch 1.3.2 for exact-length phase-vocoder processing with optional formant compensation. OpenTune uses OpenLab’s pitch-synchronous overlap-add renderer. Retain the upstream attribution notice in binary packaging. Pitch detection uses the existing OpenLab implementation inspired by YIN. The factory chains are original parameter combinations built from OpenLab's stock DSP. DISTRHO MVerb from DPF Plugins v1.7 is an external QA module. The preview does not redistribute it. [audio-stretch](https://docs.rs/audio-stretch/0.1.0/audio_stretch/) · [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) · [DPF Plugins v1.7](https://github.com/DISTRHO/DPF-Plugins/releases/tag/v1.7)
+OpenPitch uses audio-stretch 0.1.0 (MIT), NeoDSP's Rust port of Signalsmith Stretch 1.3.2 for exact-length phase-vocoder processing with optional formant compensation. OpenTune uses MUSBRY’s pitch-synchronous overlap-add renderer. Retain the upstream attribution notice in binary packaging. Pitch detection uses the existing MUSBRY implementation inspired by YIN. The factory chains are original parameter combinations built from MUSBRY's stock DSP. DISTRHO MVerb from DPF Plugins v1.7 is an external QA module. The preview does not redistribute it. [audio-stretch](https://docs.rs/audio-stretch/0.1.0/audio_stretch/) · [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) · [DPF Plugins v1.7](https://github.com/DISTRHO/DPF-Plugins/releases/tag/v1.7)
 
-Clip Denoise uses pinned nnnoiseless 0.5.2 (BSD-3-Clause), a Rust port of Xiph's RNNoise with embedded weights. OpenLab disables the dependency's CLI, C API and training features. Workers use the existing RustFFT and band-limited sample-rate converter. The preview packaging script includes the crate's upstream notice. [nnnoiseless 0.5.2](https://docs.rs/crate/nnnoiseless/0.5.2) · [Xiph RNNoise](https://github.com/xiph/rnnoise)
+Clip Denoise uses pinned nnnoiseless 0.5.2 (BSD-3-Clause), a Rust port of Xiph's RNNoise with embedded weights. MUSBRY disables the dependency's CLI, C API and training features. Workers use the existing RustFFT and band-limited sample-rate converter. The preview packaging script includes the crate's upstream notice. [nnnoiseless 0.5.2](https://docs.rs/crate/nnnoiseless/0.5.2) · [Xiph RNNoise](https://github.com/xiph/rnnoise)
 
 ## M2 and M3 additions
 

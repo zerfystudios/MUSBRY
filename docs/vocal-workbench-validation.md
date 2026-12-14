@@ -1,6 +1,6 @@
 # Vocal workbench validation
 
-Windows x64 preview, December 7, 2026. OpenLab uses a track FX shortcut, colored audio lanes, subdivisions and a bottom workbench for the stock rack, pitch tools and external plugins. The layout borrows the track-to-effects workflow described by BandLab and uses OpenLab's own graphics, colors and native controls. [BandLab effects workflow](https://help.bandlab.com/hc/en-us/articles/115002945473-Adding-Effects)
+Windows x64 preview, December 7, 2026. MUSBRY uses a track FX shortcut, colored audio lanes, subdivisions and a bottom workbench for the stock rack, pitch tools and external plugins. The layout borrows the track-to-effects workflow described by BandLab and uses MUSBRY's own graphics, colors and native controls. [BandLab effects workflow](https://help.bandlab.com/hc/en-us/articles/115002945473-Adding-Effects)
 
 ![OpenPitch in the Windows studio](images/vocal-workbench.png)
 
@@ -14,7 +14,7 @@ Project schema 4 adds an optional processed asset and frame offset to clips. The
 
 ## Denoise
 
-Right-click a vocal audio clip in Arrangement while stopped and choose **Denoise**. OpenLab estimates a stationary noise profile where the recording contains suitable material, then runs RNNoise locally. The background job can be cancelled. The mix retains more of the input when the model detects voicing so sustained notes and consonants keep their character. The result keeps the selected trim, timing, fades, sample rate and channel layout.
+Right-click a vocal audio clip in Arrangement while stopped and choose **Denoise**. MUSBRY estimates a stationary noise profile where the recording contains suitable material, then runs RNNoise locally. The background job can be cancelled. The mix retains more of the input when the model detects voicing so sustained notes and consonants keep their character. The result keeps the selected trim, timing, fades, sample rate and channel layout.
 
 Schema 9 stores a cleaned dry source alongside the original WAV and the existing optional rendered source. When a clip already has a pitch or plugin render, Denoise also cleans that version and preserves its bypass state. Pitch analysis and subsequent pitch renders use the cleaned dry take. Trim, split, duplicate, copy and paint edits carry the cleaned source. Undo restores both pre-denoise source references in one step. Existing projects load with their existing source selections.
 
@@ -29,7 +29,7 @@ The denoiser targets stationary background sound on isolated vocal recordings. O
 
 The **Add stock effect** menu uses independent vocal starting points. Laroi Preset, midwxst, and older saved racks retain their existing settings by default. The same DSP runs in the track mix, render, and live stock rack.
 
-Eight factory racks combine existing OpenLab filters, equalizer, compressor, saturation and delay. They load as a single undo step and can be saved as portable rack presets.
+Eight factory racks combine existing MUSBRY filters, equalizer, compressor, saturation and delay. They load as a single undo step and can be saved as portable rack presets.
 
 ## Live monitoring
 

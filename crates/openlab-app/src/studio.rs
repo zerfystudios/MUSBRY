@@ -91,7 +91,7 @@ impl ArrangementClipboard {
             ClipboardItem::Track(_) => "track",
             ClipboardItem::Clips(_) => "clip",
         };
-        format!("OpenLab {kind} {}", self.token)
+        format!("MUSBRY {kind} {}", self.token)
     }
 }
 
@@ -342,7 +342,7 @@ impl Studio {
         self.recovered = project.recovery_takes()?;
         self.selected_track = project.session().tracks.first().map(|t| t.id);
         self.rename = None;
-        crate::preferences::remember(&mut self.recent, &project.root().join("Project.openlab"));
+        crate::preferences::remember(&mut self.recent, &project.manifest_path());
         self.project = Some(project);
         self.drum_preview = None;
         self.page = Page::Arrange;
@@ -686,20 +686,20 @@ impl Studio {
                 let starter = matches!(action, Action::Starter);
                 if let Some(mut path) = FileDialog::new()
                     .set_parent(frame)
-                    .set_title("Create an OpenLab project")
+                    .set_title("Create a MUSBRY project")
                     .set_file_name(if starter {
-                        "Night Drive.openlab"
+                        "Night Drive.musbry"
                     } else {
-                        "Untitled.openlab"
+                        "Untitled.musbry"
                     })
-                    .add_filter("OpenLab project", &["openlab"])
+                    .add_filter("MUSBRY project", &[Project::EXTENSION])
                     .save_file()
                 {
                     if path
                         .extension()
-                        .is_none_or(|ext| !ext.eq_ignore_ascii_case("openlab"))
+                        .is_none_or(|ext| !ext.eq_ignore_ascii_case(Project::EXTENSION))
                     {
-                        path.set_extension("openlab");
+                        path.set_extension(Project::EXTENSION);
                     }
                     let name = path
                         .file_stem()
@@ -856,8 +856,11 @@ impl Studio {
             Action::Open => {
                 if let Some(path) = FileDialog::new()
                     .set_parent(frame)
-                    .set_title("Open Project.openlab")
-                    .add_filter("OpenLab project", &["openlab"])
+                    .set_title("Open MUSBRY project")
+                    .add_filter(
+                        "MUSBRY and OpenLab projects",
+                        &[Project::EXTENSION, Project::LEGACY_EXTENSION],
+                    )
                     .pick_file()
                 {
                     self.open(&path)?;
@@ -1869,7 +1872,7 @@ impl eframe::App for Studio {
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                     |ui| {
                         mark(ui);
-                        ui.label(RichText::new("OpenLab").size(19.0).strong());
+                        ui.label(RichText::new(crate::APP_NAME).size(19.0).strong());
                     },
                 );
                 if let Some(project) = &self.project {

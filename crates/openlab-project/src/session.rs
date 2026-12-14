@@ -14,14 +14,15 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const MANIFEST: &str = "Project.openlab";
-const AUTOSAVE: &str = "Autosave.openlab";
+const MANIFEST: &str = "Project.musbry";
+const LEGACY_MANIFEST: &str = "Project.openlab";
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HISTORY_STEPS: usize = 32;
 
 pub struct Project {
     root: PathBuf,
+    manifest: &'static str,
     session: Session,
     saved_revision: Option<u64>,
     undo: VecDeque<Vec<u8>>,
@@ -86,8 +87,19 @@ pub struct AssetTarget {
 }
 
 impl Project {
+    pub const EXTENSION: &str = "musbry";
+    pub const LEGACY_EXTENSION: &str = "openlab";
+
     pub fn create(root: &Path, name: String, sample_rate: u32) -> Result<Self> {
         let session = Session::new(name, sample_rate)?;
+        let manifest = if root
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(Self::LEGACY_EXTENSION))
+        {
+            LEGACY_MANIFEST
+        } else {
+            MANIFEST
+        };
         fs::create_dir(root)
             .with_context(|| format!("Create a new project folder at {}", root.display()))?;
         let root = root.canonicalize()?;
@@ -97,6 +109,7 @@ impl Project {
         }
         let mut project = Self {
             root,
+            manifest,
             session,
             saved_revision: None,
             undo: VecDeque::new(),
@@ -109,16 +122,11 @@ impl Project {
 
     /// The manifest is the entry point. A newer valid autosave is opened in memory for review.
     pub fn open(manifest: &Path) -> Result<OpenedProject> {
-        ensure!(
-            manifest
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.eq_ignore_ascii_case(MANIFEST)),
-            "Select Project.openlab inside an OpenLab project folder"
-        );
         let directory = manifest
             .parent()
             .context("Project manifest has no parent")?;
+        let manifest = Self::manifest_name(manifest)
+            .context("Select Project.musbry or Project.openlab inside the project folder")?;
         let root = if directory.as_os_str().is_empty() {
             Path::new(".")
         } else {
@@ -128,8 +136,8 @@ impl Project {
         let lock = project_lock(&root)?;
         safe_entry(&root.join("Media"), true)?;
         safe_entry(&root.join("Recovery"), true)?;
-        let primary = read_manifest(&root.join(MANIFEST));
-        let recovery = read_manifest(&root.join("Recovery").join(AUTOSAVE));
+        let primary = read_manifest(&root.join(manifest));
+        let recovery = read_manifest(&Self::autosave_path(&root, manifest));
         let (session, saved_revision, recovered) = match (primary, recovery) {
             (Ok(saved), Ok(recovery))
                 if recovery.id == saved.id && recovery.revision > saved.revision =>
@@ -150,6 +158,7 @@ impl Project {
         Ok(OpenedProject {
             project: Self {
                 root,
+                manifest,
                 session,
                 saved_revision,
                 undo: VecDeque::new(),
@@ -164,6 +173,27 @@ impl Project {
         &self.root
     }
 
+    pub fn is_manifest_path(path: &Path) -> bool {
+        Self::manifest_name(path).is_some()
+    }
+
+    pub fn manifest_path(&self) -> PathBuf {
+        self.root.join(self.manifest)
+    }
+
+    fn manifest_name(path: &Path) -> Option<&'static str> {
+        let filename = path.file_name()?;
+        [MANIFEST, LEGACY_MANIFEST]
+            .into_iter()
+            .find(|name| filename.eq_ignore_ascii_case(name))
+    }
+
+    fn autosave_path(root: &Path, manifest: &str) -> PathBuf {
+        root.join("Recovery")
+            .join("Autosave")
+            .with_extension(Path::new(manifest).extension().expect("Manifest extension"))
+    }
+
     pub fn session(&self) -> &Session {
         &self.session
     }
@@ -173,7 +203,7 @@ impl Project {
     }
 
     pub fn save(&mut self) -> Result<()> {
-        write_manifest(&self.root.join(MANIFEST), &self.session)?;
+        write_manifest(&self.manifest_path(), &self.session)?;
         self.saved_revision = Some(self.session.revision);
         Ok(())
     }
@@ -225,7 +255,7 @@ impl Project {
             .revision
             .checked_add(1)
             .context("Project revision overflow")?;
-        write_manifest(&self.root.join("Recovery").join(AUTOSAVE), &next)?;
+        write_manifest(&Self::autosave_path(&self.root, self.manifest), &next)?;
         self.session = next;
         Ok(())
     }

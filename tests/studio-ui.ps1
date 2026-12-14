@@ -18,7 +18,7 @@ function Wait-Node {
     )
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.Elapsed.TotalSeconds -lt 14) {
-        if ($script:app.HasExited) { throw "OpenLab exited with code $($script:app.ExitCode)" }
+        if ($script:app.HasExited) { throw "MUSBRY exited with code $($script:app.ExitCode)" }
         foreach ($top in $root.FindAll($children, $processCondition)) {
             $parent = if ($top.Current.Name -eq $Window) { $top } else { $top.FindFirst($descendants, $windowCondition) }
             if (!$parent) { continue }
@@ -40,11 +40,11 @@ function Wait-Node {
         }
         Start-Sleep -Milliseconds 40
     }
-    throw "OpenLab did not expose '$Name$EditIds' in '$Window'"
+    throw "MUSBRY did not expose '$Name$EditIds' in '$Window'"
 }
 
 function Press {
-    param([string]$Name, [string]$Window = 'OpenLab')
+    param([string]$Name, [string]$Window = 'MUSBRY')
     $node = Wait-Node -Window $Window -Name $Name
     $pattern = $node.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
     $pattern.Invoke()

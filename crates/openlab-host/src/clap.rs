@@ -36,8 +36,8 @@ pub fn probe(path: &Path) -> Result<()> {
         .get_factory::<PluginFactory>()
         .context("No CLAP plugin factory")?;
     let host = HostInfo::new(
-        "OpenLab Audio Check",
-        "OpenLab",
+        "MUSBRY Audio Check",
+        "MUSBRY",
         "",
         env!("CARGO_PKG_VERSION"),
     )?;
@@ -97,8 +97,8 @@ pub fn render(path: &Path, input: WavInput, output: &Path) -> Result<()> {
     );
     let id = desc.id().context("CLAP descriptor has no ID")?;
     let host = HostInfo::new(
-        "OpenLab Offline Check",
-        "OpenLab",
+        "MUSBRY Offline Check",
+        "MUSBRY",
         "",
         env!("CARGO_PKG_VERSION"),
     )?;

@@ -41,7 +41,7 @@ fn main() -> Result<()> {
         (Some("loopback"), Some(path), None) => loopback(path, Input::OutputLoopback)?,
         (Some("physical-loopback"), Some(path), None) => loopback(path, Input::Default)?,
         _ => bail!(
-            "Usage: openlab-audio-check devices | record NEW.wav [seconds] | play FILE.wav | loopback NEW.wav | physical-loopback NEW.wav"
+            "Usage: musbry-audio-check devices | record NEW.wav [seconds] | play FILE.wav | loopback NEW.wav | physical-loopback NEW.wav"
         ),
     }
     Ok(())

@@ -1,5 +1,5 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
     [ValidateRange(1, 20)][int]$Runs = 3,
     [switch]$Studio
 )
@@ -19,7 +19,7 @@ for ($run = 1; $run -le $Runs; $run++) {
         $root = $null
         while ($timer.Elapsed.TotalSeconds -lt 10) {
             $process.Refresh()
-            if ($process.HasExited) { throw "OpenLab exited with code $($process.ExitCode)" }
+            if ($process.HasExited) { throw "MUSBRY exited with code $($process.ExitCode)" }
             if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
                 $root = [System.Windows.Automation.AutomationElement]::FromHandle(
                     $process.MainWindowHandle
@@ -31,7 +31,7 @@ for ($run = 1; $run -le $Runs; $run++) {
             Start-Sleep -Milliseconds 15
         }
         $timer.Stop()
-        if ($timer.Elapsed.TotalSeconds -ge 10) { throw 'OpenLab did not expose its Ready status' }
+        if ($timer.Elapsed.TotalSeconds -ge 10) { throw 'MUSBRY did not expose its Ready status' }
         Start-Sleep -Seconds 2
         $process.Refresh()
         [pscustomobject]@{

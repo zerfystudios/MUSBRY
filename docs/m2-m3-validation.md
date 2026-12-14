@@ -23,8 +23,8 @@ The final release rerun passed the extended studio check and the WASAPI digital 
 ## Third-party plugin processing diagnostic
 
 ```powershell
-.\target\release\openlab-plugin-probe.exe render 'C:\plugins\Example.clap' 'dry.wav' 'wet-clap.wav'
-.\target\release\openlab-plugin-probe.exe render 'C:\plugins\Example.vst3' 'dry.wav' 'wet-vst3.wav'
+.\target\release\musbry-plugin-probe.exe render 'C:\plugins\Example.clap' 'dry.wav' 'wet-clap.wav'
+.\target\release\musbry-plugin-probe.exe render 'C:\plugins\Example.vst3' 'dry.wav' 'wet-vst3.wav'
 ```
 
 Select a trusted x64 module containing one stereo effect and use a new destination. The worker uses the effect's initial settings and negotiates one stereo input and output. The diagnostic renders up to 30 seconds of input in 512-frame blocks. Output has the same frame count as the input. Include silence at the end of the input for effects that ring out. Plugin delay compensation, sidechains, presets, instrument events and live project processing remain open.

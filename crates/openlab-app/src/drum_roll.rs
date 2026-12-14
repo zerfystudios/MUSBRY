@@ -800,7 +800,7 @@ fn quantize(track: &Track, state: &Roll, step: Frame, limit: Frame) -> Option<Ed
     })
 }
 
-const CLIPBOARD_HEADER: &str = "OpenLab drum notes\n";
+const CLIPBOARD_HEADER: &str = "MUSBRY drum notes\n";
 const CLIPBOARD_LIMIT: usize = 2 * 1024 * 1024;
 
 fn copy_notes(ctx: &egui::Context, track: &Track, state: &mut Roll) {
@@ -817,7 +817,9 @@ fn copy_notes(ctx: &egui::Context, track: &Track, state: &mut Roll) {
 }
 
 fn clipboard_notes(text: &str, limit: Frame) -> Option<Vec<Note>> {
-    let payload = text.strip_prefix(CLIPBOARD_HEADER)?;
+    let payload = text
+        .strip_prefix(CLIPBOARD_HEADER)
+        .or_else(|| text.strip_prefix("OpenLab drum notes\n"))?;
     if payload.len() > CLIPBOARD_LIMIT {
         return None;
     }

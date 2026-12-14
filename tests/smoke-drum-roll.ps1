@@ -1,15 +1,15 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
-    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('OpenLab/qa/drum-roll-' + [Guid]::NewGuid())),
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
+    [string]$Artifacts = (Join-Path $env:LOCALAPPDATA ('MUSBRY/qa/drum-roll-' + [Guid]::NewGuid())),
     [switch]$Screenshot
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'studio-ui.ps1')
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $dir = (New-Item -ItemType Directory -Path $Artifacts).FullName
-$env:OPENLAB_PREFERENCES_DIR = Join-Path $dir 'Preferences'
-$project = Join-Path $dir 'Roll.openlab'
-$manifest = Join-Path $project 'Project.openlab'
+$env:MUSBRY_PREFERENCES_DIR = Join-Path $dir 'Preferences'
+$project = Join-Path $dir 'Roll.musbry'
+$manifest = Join-Path $project 'Project.musbry'
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -87,14 +87,14 @@ $clipboard = [Windows.Forms.Clipboard]::GetDataObject()
 $script:app = Start-Process -FilePath $exe -PassThru
 try {
     Press 'New project'
-    Choose-File 'Create an OpenLab project' $project
-    $null = Wait-Node -Window OpenLab -Name 'Project created'
+    Choose-File 'Create a MUSBRY project' $project
+    $null = Wait-Node -Window MUSBRY -Name 'Project created'
     Press 'Add track'
     Press 'Drum track'
     Press 'Piano roll for Kick'
-    $null = Wait-Node -Window OpenLab -Name 'Drum piano roll grid'
+    $null = Wait-Node -Window MUSBRY -Name 'Drum piano roll grid'
     Start-Sleep -Milliseconds 400
-    $grid = (Wait-Node -Window OpenLab -Name 'Drum piano roll grid').Current.BoundingRectangle
+    $grid = (Wait-Node -Window MUSBRY -Name 'Drum piano roll grid').Current.BoundingRectangle
     $scale = [DrumRollNative]::GetDpiForWindow((Foreground-Studio)) / 96.0
     $left = $grid.Left + 58 * $scale
     $top = $grid.Top + 26 * $scale
@@ -135,18 +135,18 @@ try {
         throw 'Delete should remove the selected note from the roll'
     }
     Send-StudioKeys '^z'
-    $null = Wait-Node -Window OpenLab -Name 'Edit undone'
+    $null = Wait-Node -Window MUSBRY -Name 'Edit undone'
     if ((Read-Project).tracks[0].notes.Count -ne 3) { throw 'Undo did not restore the piano-roll note' }
     Save-RollScreenshot
     Press 'Back to drum rack'
     $mix = Join-Path $dir 'Roll.wav'
     Press 'Export WAV'
     Choose-File 'Export stereo WAV' $mix
-    $null = Wait-Node -Window OpenLab -Name 'WAV exported' -Prefix
+    $null = Wait-Node -Window MUSBRY -Name 'WAV exported' -Prefix
     if ((Get-Item -LiteralPath $mix).Length -lt 80000) { throw 'The pitched drum mix is missing audio' }
 } catch { Write-Host $_.ScriptStackTrace; throw } finally {
     Stop-App
-    if ([Windows.Forms.Clipboard]::GetText().StartsWith('OpenLab drum notes')) {
+    if ([Windows.Forms.Clipboard]::GetText().StartsWith('MUSBRY drum notes')) {
         if ($clipboard) { [Windows.Forms.Clipboard]::SetDataObject($clipboard, $true) }
         else { [Windows.Forms.Clipboard]::Clear() }
     }

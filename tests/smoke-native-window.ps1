@@ -1,5 +1,5 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/openlab.exe'),
+    [string]$Executable = (Join-Path $PSScriptRoot '../target/release/musbry.exe'),
     [string]$WorkingDirectory = (Join-Path $PSScriptRoot '..')
 )
 
@@ -12,7 +12,7 @@ function Wait-ForName([Diagnostics.Process]$App, [string]$Name, [switch]$Exact) 
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.Elapsed.TotalSeconds -lt 12) {
         $App.Refresh()
-        if ($App.HasExited) { throw "OpenLab exited with code $($App.ExitCode)" }
+        if ($App.HasExited) { throw "MUSBRY exited with code $($App.ExitCode)" }
         if ($App.MainWindowHandle -ne [IntPtr]::Zero) {
             $root = [System.Windows.Automation.AutomationElement]::FromHandle($App.MainWindowHandle)
             $nodes = $root.FindAll(
@@ -28,7 +28,7 @@ function Wait-ForName([Diagnostics.Process]$App, [string]$Name, [switch]$Exact) 
         }
         Start-Sleep -Milliseconds 40
     }
-    throw "OpenLab did not expose '$Name'"
+    throw "MUSBRY did not expose '$Name'"
 }
 
 function Invoke-Button([Diagnostics.Process]$App, [string]$Name) {

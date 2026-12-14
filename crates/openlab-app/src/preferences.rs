@@ -1,19 +1,42 @@
 use anyhow::{Context, Result};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
 pub fn directory() -> Option<PathBuf> {
-    std::env::var_os("OPENLAB_PREFERENCES_DIR")
+    override_directory().or_else(|| local_directory("MUSBRY"))
+}
+
+fn override_directory() -> Option<PathBuf> {
+    std::env::var_os("MUSBRY_PREFERENCES_DIR")
+        .or_else(|| std::env::var_os("OPENLAB_PREFERENCES_DIR"))
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("OpenLab")))
+}
+
+fn local_directory(name: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(name))
+}
+
+pub fn open(name: &str) -> io::Result<fs::File> {
+    if let Some(directory) = override_directory() {
+        return fs::File::open(directory.join(name));
+    }
+    let directory = local_directory("MUSBRY")
+        .ok_or_else(|| io::Error::other("Windows preferences folder is unavailable"))?;
+    match fs::File::open(directory.join(name)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let legacy = directory.with_file_name("OpenLab");
+            fs::File::open(legacy.join(name))
+        }
+        result => result,
+    }
 }
 
 pub fn recent() -> Vec<PathBuf> {
     let read = || -> Option<Vec<PathBuf>> {
-        let file = fs::File::open(directory()?.join("recent-projects.json")).ok()?;
+        let file = open("recent-projects.json").ok()?;
         let mut bytes = Vec::new();
         file.take(65537).read_to_end(&mut bytes).ok()?;
         if bytes.len() > 65536 {
@@ -21,7 +44,7 @@ pub fn recent() -> Vec<PathBuf> {
         }
         let mut entries: Vec<PathBuf> = serde_json::from_slice(&bytes).ok()?;
         entries
-            .retain(|p| p.is_absolute() && p.file_name().is_some_and(|s| s == "Project.openlab"));
+            .retain(|path| path.is_absolute() && openlab_project::Project::is_manifest_path(path));
         entries.truncate(5);
         Some(entries)
     };

@@ -12,9 +12,9 @@ Add a **Drum track** to open its 16-step rack. Select the first bar and click st
 | **Pitch**, **Gain**, **Pan** | Transposes by changing playback speed. Gain, pan and step velocity adjust the resulting signal. |
 | **Reverse**, **Normalize**, **Remove DC offset**, **Invert polarity**, **Swap stereo** | Applies the selected operations to the trimmed sound before it is triggered. |
 
-WAV sources can be up to 10 seconds. OpenLab stores a project-rate copy and keeps the original file. The project caps its unprocessed drum sample cache at 64 MiB. The waveform shows the source and trim markers. A sample plays as a one-shot for each trigger. The selected track’s effects and routing apply in arrangement playback and exports.
+WAV sources can be up to 10 seconds. MUSBRY stores a project-rate copy and keeps the original file. The project caps its unprocessed drum sample cache at 64 MiB. The waveform shows the source and trim markers. A sample plays as a one-shot for each trigger. The selected track’s effects and routing apply in arrangement playback and exports.
 
-Channel edits use project undo and redo. Moving between stock and WAV sources preserves the channel’s pattern. Existing projects keep their legacy generated drums until the kit is edited. Standard MIDI export carries the channel’s note number, timing and velocity. The OpenLab project stores the custom WAV and sampler settings.
+Channel edits use project undo and redo. Moving between stock and WAV sources preserves the channel’s pattern. Existing projects keep their legacy generated drums until the kit is edited. Standard MIDI export carries the channel’s note number, timing and velocity. The MUSBRY project stores the custom WAV and sampler settings.
 
 ## Per-sound piano roll
 
@@ -25,6 +25,6 @@ Click **Roll** on a drum channel, or **Open piano roll** in its sampler. The rol
 - Set **Snap** to choose a beat division or edit freely. **Quantize** snaps selected starts. Change the bar, visible span, or lowest key to navigate.
 - Click or drag a note’s marker in the **Velocity** lane to set its velocity.
 - Ctrl+A selects this sound’s notes. Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste. Ctrl+D duplicates the selection after its last note. Use arrows to nudge or transpose, Delete to erase selected notes, and Ctrl+Z to undo.
-- The note pitch and channel assignment are saved in the OpenLab project. MIDI export still carries the drum channel’s trigger key. Use WAV export to transfer the pitched sound.
+- The note pitch and channel assignment are saved in the MUSBRY project. MIDI export still carries the drum channel’s trigger key. Use WAV export to transfer the pitched sound.
 
 Slide notes, articulation lanes beyond velocity, chord stamping, and FL Studio’s specialized note-processing tools remain open. The sampler still uses one-shot sources and resamples them for pitch. Dedicated pattern looping, sample loop points, independent time stretching, slice markers and per-channel external mixer routing remain open.

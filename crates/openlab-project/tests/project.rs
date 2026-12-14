@@ -2,6 +2,42 @@ use openlab_project::{Project, RecordingWav};
 use std::{fs, path::Path, process::Command};
 
 #[test]
+fn musbry_and_openlab_projects_save_and_recover_under_their_own_names() {
+    let folder = tempfile::tempdir().unwrap();
+    for extension in [Project::EXTENSION, Project::LEGACY_EXTENSION] {
+        let root = folder.path().join(format!("Song.{extension}"));
+        let manifest = root.join(format!("Project.{extension}"));
+        let autosave = root.join("Recovery").join(format!("Autosave.{extension}"));
+        let mut project = Project::create(&root, "Song".into(), 48_000).unwrap();
+        assert_eq!(project.manifest_path(), manifest.canonicalize().unwrap());
+        let id = project.session().id;
+        project
+            .edit(|session| {
+                session.name = "Recovered Song".into();
+                Ok(())
+            })
+            .unwrap();
+        assert!(autosave.is_file());
+        drop(project);
+
+        let opened = Project::open(&manifest).unwrap();
+        assert!(opened.recovered);
+        let mut project = opened.project;
+        assert_eq!(project.session().id, id);
+        assert_eq!(project.session().name, "Recovered Song");
+        project.save().unwrap();
+        let other_extension = if extension == Project::EXTENSION {
+            Project::LEGACY_EXTENSION
+        } else {
+            Project::EXTENSION
+        };
+        assert!(!root.join(format!("Project.{other_extension}")).exists());
+        drop(project);
+        assert!(!Project::open(&manifest).unwrap().recovered);
+    }
+}
+
+#[test]
 fn imports_a_lower_rate_wav_as_project_rate_media_without_mutating_the_source() {
     let folder = tempfile::tempdir().unwrap();
     let source = folder.path().join("Vocal 44k.wav");

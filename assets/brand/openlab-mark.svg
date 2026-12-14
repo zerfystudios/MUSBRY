@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <title>OpenLab</title>
-  <defs><linearGradient id="loop"><stop stop-color="#8B5CF6"/><stop offset="1" stop-color="#3B82F6"/></linearGradient></defs>
-  <rect x="0" y="0" width="256" height="256" rx="56" fill="#101019"/>
-  <path d="M76 88V66 Q76 32 106 49 L201 104 Q240 127 201 150 L106 206 Q76 224 76 190 V170" fill="none" stroke="url(#loop)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
-  <g stroke="#fff" stroke-width="12" stroke-linecap="round"><path d="M39 121v14 M66 112v33 M93 99v59 M120 108v39 M147 117v21"/></g>
-</svg>

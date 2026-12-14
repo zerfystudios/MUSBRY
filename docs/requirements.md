@@ -1,4 +1,4 @@
-# OpenLab 1.0 requirements
+# MUSBRY 1.0 requirements
 
 The *OpenLab 1.0 Development Specification*, revision 01, November 28, 2026, is the requirements authority. This index links its section numbers and IDs to delivery milestones. The milestone checklist carries verification status. Prototypes provide engineering evidence without closing the corresponding 1.0 requirements.
 

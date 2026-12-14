@@ -17,10 +17,10 @@ Run audio checks from a quiet Windows session with devices attached. Each record
 
 ```powershell
 New-Item -ItemType Directory -Force recordings
-.\target\release\openlab-audio-check.exe devices
-.\target\release\openlab-audio-check.exe record recordings\input-check.wav 1
-.\target\release\openlab-audio-check.exe play recordings\input-check.wav
-.\target\release\openlab-audio-check.exe loopback recordings\loopback-check.wav
+.\target\release\musbry-audio-check.exe devices
+.\target\release\musbry-audio-check.exe record recordings\input-check.wav 1
+.\target\release\musbry-audio-check.exe play recordings\input-check.wav
+.\target\release\musbry-audio-check.exe loopback recordings\loopback-check.wav
 ```
 
 `loopback` plays a short signal at a peak of 0.08 full scale, captures the default Windows render endpoint into a WAV and estimates alignment by normalized cross-correlation. That endpoint includes other desktop audio. `physical-loopback` uses the default input instead. For a cabled measurement, route a line output to a compatible line input with safe levels, align Windows mix rates, then repeat and retain the device, driver, signal, timestamps and results. The provided timestamp estimates compare WASAPI/QPC times and extrapolate from first frames. Report measured round-trip latency separately from callback block size.
@@ -37,9 +37,9 @@ powershell.exe -NoProfile -File tests\measure-startup.ps1
 The plugin probe executes each explicitly selected module in a disposable process. Use plugins you trust. The metadata shown comes from the real factory and the reported success requires successful instance initialization and teardown.
 
 ```powershell
-.\target\release\openlab-plugin-probe.exe probe 'C:\path\to\example.vst3'
-.\target\release\openlab-plugin-probe.exe probe 'C:\path\to\example.clap'
-.\target\release\openlab-plugin-probe.exe scan 'C:\path\to\trusted-plugins'
+.\target\release\musbry-plugin-probe.exe probe 'C:\path\to\example.vst3'
+.\target\release\musbry-plugin-probe.exe probe 'C:\path\to\example.clap'
+.\target\release\musbry-plugin-probe.exe scan 'C:\path\to\trusted-plugins'
 ```
 
 `scan` without a path uses Windows common and per-user VST3 and CLAP directories. The probe covers flat binaries, Windows x64 VST3 bundles, and CLAP directories containing a same-name module. Audio processing and hosted editors are M3 acceptance work.

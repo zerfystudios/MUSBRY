@@ -1,6 +1,6 @@
 # Project tempo and key
 
-The first WAV you import with **Import WAV** or by dropping it onto the arrangement is analyzed on the import worker. OpenLab estimates a single tempo from repeating transients and estimates a major or minor key from harmonic content. The status shows the result and marks tentative estimates as guesses. If it reports **Tempo unclear** or **Key unclear**, that setting keeps its previous value. Successful first imports consume the one-time analysis even when a result is unclear.
+The first WAV you import with **Import WAV** or by dropping it onto the arrangement is analyzed on the import worker. MUSBRY estimates a single tempo from repeating transients and estimates a major or minor key from harmonic content. The status shows the result and marks tentative estimates as guesses. If it reports **Tempo unclear** or **Key unclear**, that setting keeps its previous value. Successful first imports consume the one-time analysis even when a result is unclear.
 
 The transport BPM field is editable and the key menu lets you choose any major or minor key or clear it. The project saves both settings. BPM controls the ruler and instrument grids, and MIDI export writes the project tempo and key signature. OpenTune can use the project key manually and falls back to it when an analyzable vocal lacks a clear key. The imported audio keeps its timing and pitch. Undoing the first import restores the settings and eligibility for first-import analysis.
 
