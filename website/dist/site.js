@@ -1,7 +1,7 @@
 // Add the public URLs here when each service is ready.
 const destinations = {
   itch: { url: "", pending: "The itch.io download page is coming soon." },
-  github: { url: "", pending: "The public GitHub repository is coming soon." },
+  github: { url: "https://github.com/zerfystudios/MUSBRY", pending: "The public GitHub repository is coming soon." },
   discord: { url: "", pending: "The Discord invite is coming soon." },
 };
 
