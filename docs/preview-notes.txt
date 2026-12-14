@@ -1,9 +1,9 @@
-MUSBRY | Internal Windows x64 preview
+MUSBRY | Windows x64 preview
 
 Extract the entire archive. Launch musbry.exe and choose Create Night Drive session to save an editable four-track project. You can also start a blank project and record or import your own audio. Use the native Songbook and Mastering pages from the workspace navigation.
 
 New sessions use .musbry folders containing Project.musbry. To open an existing OpenLab session, choose Project.openlab inside its folder.
 
-The portable build is unsigned. Use FX in a track header for the factory chains. Vocal pitch contains OpenTune and OpenPitch for the selected clip. The Plugins dock imports compatible local Windows x64 VST3 and CLAP effects for offline clip processing. The archive is for local development and evaluation. Final release licensing, trademark review, installer signing, musician beta testing, hardware coverage and the complete release gates remain open. The third-party folder inventories the locked Windows Cargo graph and includes available top-level upstream notices. That inventory is an engineering aid for the release review.
+This unsigned build is a portable public preview. Use FX in a track header for the factory chains. Vocal pitch contains OpenTune and OpenPitch for the selected clip. The Plugins dock imports compatible local Windows x64 VST3 and CLAP effects for offline clip processing. See LICENSE for the AGPL-3.0-or-later terms and SOURCE.txt for the corresponding source when included. The third-party folder lists the Windows dependencies and includes available upstream notices.
 
 Audio work stays on the computer. The project folder contains its media and recovery snapshots. Open Audio settings to pick the recording device, mono input channel and playback output. WAV import, recording and playback convert between supported rates from 8 to 192 kHz. Reference WAV measurements support an independent sample rate. Use a new filename for exported files.

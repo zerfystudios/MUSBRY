@@ -8,6 +8,8 @@ MUSBRY is a Windows-first, native Rust digital audio workstation in development.
 
 MUSBRY exists so anyone can record, produce, and mix music regardless of budget. The project will always be free and fully open source, with every feature available without a paywall.
 
+**Bring the plugins you already use.** MUSBRY imports compatible 64-bit Windows **VST3** and **CLAP** audio effects for offline clip processing. See [Use your own plugins](#use-your-own-plugins).
+
 ![MUSBRY playing the original Night Drive session](docs/images/console.png)
 
 ## Build on Windows x64
@@ -29,17 +31,23 @@ Choose **Create Night Drive session** on the home screen to save a playable, fou
 - **Mastering** measures the complete project and a local reference WAV. Audition both at matched loudness, or export a stereo WAV with a single gain adjustment based on the measured loudness and peak ceiling. The reference stays separate from your mix.
 - The **Theme** menu has nine built-in palettes. **FruityLab** uses blue-green slate, muted track colors and lime accents. **ProLab** uses silver toolbars, a light gray timeline and colorful regions. **Logistical** uses silver controls over a graphite workspace with blue audio regions. Your choice and up to five recent project paths are kept locally. **Clear list** removes the home screen history.
 
-## Vocal production and plugin import
+## Vocal production
 
 - Select an audio clip and open **Vocal pitch**. For a pronounced tuned-vocal effect, choose the song’s key or run **Analyze pitch** for a vocal key estimate. Click **Hard snap** and **Apply vocal tuning**. **Hard snap** sets 100% strength and 0 ms retune. Increase retune time or lower the amount for a softer effect. In **OpenPitch**, analyze first, then drag or transpose individual notes. **Hear original** and **Hear processed** let you compare on the same timeline clip.
 - Open **FX** on a track header or choose **FX rack** in the bottom dock. **Factory chains** includes eight original combinations for vocals, drums, bass, keys, guitar and mix bus. Loading a chain replaces the current stock rack as a single undoable edit.
-- Open **Plugins** to import a local Windows x64 VST3 file, VST3 bundle or CLAP file. MUSBRY probes the module in a separate process. **Render plugin to clip** processes up to 30 seconds of the currently audible clip with the plugin's default settings. The new render belongs to the project. This workflow supports compatible stereo effects. Live hosting, third-party editors and VST2 remain open.
 
 See the [arrangement layout and vocal panel](docs/arrangement-layout.md).
 
 **Laroi Preset** and **midwxst** use seven native stock effects to recreate the supplied vocal chains. **midwxst** uses 31% reverb mix, 21% size and 10% tone. Open a track’s **FX rack → Factory chains** to load either preset. [Settings and effect mapping](docs/laroi-preset.md)
 
 Right-click a recorded or imported vocal clip while stopped and choose **Denoise**. MUSBRY reduces hiss, hum, and other steady background noise locally, keeps the original WAV, and applies the result as one undoable edit. Existing pitch and plugin processing stays in the signal path. The vocal rack includes compressor **Mix** and **Makeup**, de-esser **Split band** and **Range**, gate **Hold** and **Range**, and room reverb **Pre-delay**.
+
+## Use your own plugins
+
+1. Open **Plugins** and import a compatible Windows x64 `.vst3` file or bundle, or a `.clap` file, from your existing collection.
+2. Select an audio clip and choose **Render plugin to clip**. The plugin's default settings process up to 30 seconds of the audible clip offline, and the render is saved alongside the original audio.
+
+This preview targets stereo audio effects. Live plugin inserts, third-party editors and VST2 remain on the [development checklist](docs/milestones.md).
 
 ## First project
 

@@ -1,6 +1,8 @@
 param(
     [string]$ReleaseDirectory = (Join-Path $PSScriptRoot '../target/release'),
-    [string]$Destination = (Join-Path $PSScriptRoot '../target/MUSBRY-Windows-x64-preview.zip')
+    [string]$Destination = (Join-Path $PSScriptRoot '../target/MUSBRY-Windows-x64-preview.zip'),
+    [ValidatePattern('^[0-9a-f]{40}$')]
+    [string]$SourceCommit
 )
 $ErrorActionPreference = 'Stop'
 $zip = [IO.Path]::GetFullPath($Destination)
@@ -12,6 +14,14 @@ try {
         Copy-Item -LiteralPath (Join-Path $ReleaseDirectory $name) -Destination $stage
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../README.md') -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../LICENSE') -Destination $stage
+    if ($SourceCommit) {
+        @(
+            'MUSBRY corresponding source'
+            "https://github.com/zerfystudios/MUSBRY/tree/$SourceCommit"
+            "https://github.com/zerfystudios/MUSBRY/archive/$SourceCommit.zip"
+        ) | Set-Content -LiteralPath (Join-Path $stage 'SOURCE.txt') -Encoding ASCII
+    }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../docs/preview-notes.txt') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../docs') -Destination $stage -Recurse
     $brand = New-Item -ItemType Directory -Path (Join-Path $stage 'assets/brand') -Force
