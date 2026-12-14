@@ -2,6 +2,6 @@ CPAL 0.18.1, published by RustAudio under the Apache License, Version 2.0.
 Source: https://crates.io/crates/cpal/0.18.1
 Upstream revision: 94ecb6ec64546308885a59b38e29f938796e8100
 
-OpenLab modifies src/host/wasapi/device.rs to query and request shared-mode
+MUSBRY modifies src/host/wasapi/device.rs to query and request shared-mode
 engine periods. The default and loopback paths retain legacy initialization.
 See LICENSE for the upstream license terms.

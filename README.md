@@ -79,9 +79,9 @@ New projects start at the selected output's rate, with a 48 kHz fallback for off
 
 Run `musbry.exe --audio-check` to open the original standalone device diagnostic.
 
-### Existing OpenLab projects
+### Open an older session
 
-Use **Open project** and choose `Project.openlab` inside the existing project folder. Saving and recovery continue to use that project's original filenames. Existing `.olpreset` racks also open in MUSBRY. Windows preferences use `%LOCALAPPDATA%\MUSBRY` and fall back to the corresponding OpenLab files until you save a new preference.
+Use **Open project**, select **All files**, and choose the existing `Project` manifest inside the session folder. Saving and recovery use that session's original filenames. Existing `.olpreset` racks also open in MUSBRY. Windows preferences live in `%LOCALAPPDATA%\MUSBRY`. To bring over preferences from an older installation, copy its preference files into that folder.
 
 The [development checklist](docs/milestones.md) lists what's been verified and what remains open. See the [requirements index](docs/requirements.md), [architecture](docs/architecture.md), [dependency evaluation](docs/dependencies.md), and [editing, mixing, and instrument validation](docs/m2-m3-validation.md), and the [creative studio preview report](docs/creative-studio-validation.md).
 

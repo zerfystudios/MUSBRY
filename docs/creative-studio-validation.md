@@ -35,4 +35,4 @@ Automated signals cover mono and stereo 1 kHz calibration, inter-sample overs, s
 
 ## Reproduce
 
-Run `cargo test --locked --workspace` and `cargo test --locked -p openlab-engine --test long_asset -- --ignored`. Build with `cargo build --release --locked --workspace`. Use the two opt-in Windows UI scripts and startup measurement described in the [test guide](../tests/README.md). Create a fresh portable archive with `scripts/package-preview.ps1`.
+Run `cargo test --locked --workspace` and `cargo test --locked -p musbry-engine --test long_asset -- --ignored`. Build with `cargo build --release --locked --workspace`. Use the two opt-in Windows UI scripts and startup measurement described in the [test guide](../tests/README.md). Create a fresh portable archive with `scripts/package-preview.ps1`.

@@ -4,16 +4,16 @@
 
 | Crate | Responsibility |
 | --- | --- |
-| `openlab-app` | Native project studio, timeline, file dialogs and the audio-check mode. Builds the `musbry` desktop executable. |
-| `openlab-engine` | WASAPI adapter, bounded capture and playback queues, shared block mixer, WAV export and diagnostic binary. |
-| `openlab-project` | Versioned JSON manifest, autosave snapshots, portable disk assets, streamed WAV reads and checkpointed recording I/O. |
-| `openlab-host` | Separate plugin probe supervisor and disposable worker processes. |
-| `openlab-testkit` | Deterministic signals and measurements shared with the tests and diagnostic. |
-| `openlab-core` | Session, editable source ranges, takes, bus validation, automation and frame-timed notes. |
-| `openlab-dsp` | Stock FX configuration, numeric parameter validation and audio processor state. |
-| `openlab-midi` | Standard MIDI File import with tempo conversion and note export. |
-| `openlab-tools` | Planned cancellable offline jobs and optional model workers. |
-| `openlab-library` | Planned presets, packs and migration transforms. |
+| `musbry-app` | Native project studio, timeline, file dialogs and the audio-check mode. Builds the `musbry` desktop executable. |
+| `musbry-engine` | WASAPI adapter, bounded capture and playback queues, shared block mixer, WAV export and diagnostic binary. |
+| `musbry-project` | Versioned JSON manifest, autosave snapshots, portable disk assets, streamed WAV reads and checkpointed recording I/O. |
+| `musbry-host` | Separate plugin probe supervisor and disposable worker processes. |
+| `musbry-testkit` | Deterministic signals and measurements shared with the tests and diagnostic. |
+| `musbry-core` | Session, editable source ranges, takes, bus validation, automation and frame-timed notes. |
+| `musbry-dsp` | Stock FX configuration, numeric parameter validation and audio processor state. |
+| `musbry-midi` | Standard MIDI File import with tempo conversion and note export. |
+| `musbry-tools` | Planned cancellable offline jobs and optional model workers. |
+| `musbry-library` | Planned presets, packs and migration transforms. |
 
 The renderer uses eframe/egui with the measured OpenGL backend by default. A Direct3D 12 build is available for comparison. Rust handles the audio path through CPAL/WASAPI shared mode using each selected endpoint's native mix format. Audio settings store CPAL endpoint IDs and an optional mono input channel in local preferences. Each worker resolves its endpoint at stream open. A disconnected explicit device produces an error. The diagnostic CLI retains its Windows-default loopback tests. The UI uses the specification's dark palette and an original provisional play/waveform mark. The production brand assets and name review remain release work.
 

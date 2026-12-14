@@ -30,7 +30,7 @@ The native smoke test drives the application's accessible Record, Stop and Play 
 ```powershell
 powershell.exe -NoProfile -File tests\smoke-native-window.ps1
 powershell.exe -NoProfile -File tests\measure-startup.ps1
-cargo build --locked --release -p openlab-app --no-default-features --features renderer-wgpu
+cargo build --locked --release -p musbry-app --no-default-features --features renderer-wgpu
 powershell.exe -NoProfile -File tests\measure-startup.ps1
 ```
 

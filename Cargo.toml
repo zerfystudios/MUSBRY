@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/openlab-app", "crates/openlab-core", "crates/openlab-dsp", "crates/openlab-engine", "crates/openlab-host", "crates/openlab-midi", "crates/openlab-project", "crates/openlab-testkit"]
+members = ["crates/musbry-app", "crates/musbry-core", "crates/musbry-dsp", "crates/musbry-engine", "crates/musbry-host", "crates/musbry-midi", "crates/musbry-project", "crates/musbry-testkit"]
 exclude = ["vendor/cpal"]
 
 [patch.crates-io]
@@ -21,12 +21,12 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 tempfile = "=3.27.0"
 uuid = { version = "=1.29.3", features = ["serde", "v4"] }
-openlab-core = { path = "crates/openlab-core" }
-openlab-dsp = { path = "crates/openlab-dsp" }
-openlab-midi = { path = "crates/openlab-midi" }
-openlab-engine = { path = "crates/openlab-engine" }
-openlab-project = { path = "crates/openlab-project" }
-openlab-testkit = { path = "crates/openlab-testkit" }
+musbry-core = { path = "crates/musbry-core" }
+musbry-dsp = { path = "crates/musbry-dsp" }
+musbry-midi = { path = "crates/musbry-midi" }
+musbry-engine = { path = "crates/musbry-engine" }
+musbry-project = { path = "crates/musbry-project" }
+musbry-testkit = { path = "crates/musbry-testkit" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

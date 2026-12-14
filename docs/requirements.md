@@ -1,8 +1,8 @@
 # MUSBRY 1.0 requirements
 
-The *OpenLab 1.0 Development Specification*, revision 01, November 28, 2026, is the requirements authority. This index links its section numbers and IDs to delivery milestones. The milestone checklist carries verification status. Prototypes provide engineering evidence without closing the corresponding 1.0 requirements.
+The original 1.0 development specification, revision 01, November 28, 2026, is the requirements authority. This index links its section numbers and IDs to delivery milestones. The milestone checklist carries verification status. Prototypes provide engineering evidence without closing the corresponding 1.0 requirements.
 
-The *OpenLab 1.0 Business Plan* is context for this engineering increment. Its proposed welcome-screen and website sponsorship exception conflicts with the development specification's no-ads rule. The policy decision remains open for the owner. Checkout, sponsorships, and website operations are outside Milestone 0.
+The original 1.0 business plan is context for this engineering increment. Its proposed welcome-screen and website sponsorship exception conflicts with the development specification's no-ads rule. The policy decision remains open for the owner. Checkout, sponsorships, and website operations are outside Milestone 0.
 
 | Spec | Requirement | First milestone |
 | --- | --- | --- |

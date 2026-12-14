@@ -2,7 +2,7 @@ MUSBRY | Windows x64 preview
 
 Extract the entire archive. Launch musbry.exe and choose Create Night Drive session to save an editable four-track project. You can also start a blank project and record or import your own audio. Use the native Songbook and Mastering pages from the workspace navigation.
 
-New sessions use .musbry folders containing Project.musbry. To open an existing OpenLab session, choose Project.openlab inside its folder.
+New sessions use .musbry folders containing Project.musbry. To open an older session, select All files in the Open project dialog and choose its existing Project manifest.
 
 This unsigned build is a portable public preview. Use FX in a track header for the factory chains. Vocal pitch contains OpenTune and OpenPitch for the selected clip. The Plugins dock imports compatible local Windows x64 VST3 and CLAP effects for offline clip processing. See LICENSE for the AGPL-3.0-or-later terms and SOURCE.txt for the corresponding source when included. The third-party folder lists the Windows dependencies and includes available upstream notices.
 

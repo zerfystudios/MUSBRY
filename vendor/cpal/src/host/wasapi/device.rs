@@ -841,7 +841,7 @@ impl Device {
         }
     }
 
-    // OpenLab: fixed requests at the native mix format use the Windows shared
+    // MUSBRY: fixed requests at the native mix format use the Windows shared
     // engine period API. Keep the upstream legacy path for loopback, default
     // requests and devices that reject the low-latency open.
     unsafe fn open_shared_client(
@@ -1424,7 +1424,7 @@ fn stream_waveform(
     })
 }
 
-// OpenLab: request the smallest legal quantum at or above the requested
+// MUSBRY: request the smallest legal quantum at or above the requested
 // frame count, or the largest legal quantum if the request exceeds the range.
 unsafe fn open_engine_period(
     client: &Audio::IAudioClient,

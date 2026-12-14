@@ -2269,16 +2269,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "openlab-app"
+name = "musbry-app"
 version = "0.0.1"
 dependencies = [
  "anyhow",
  "eframe",
- "openlab-core",
- "openlab-dsp",
- "openlab-engine",
- "openlab-midi",
- "openlab-project",
+ "musbry-core",
+ "musbry-dsp",
+ "musbry-engine",
+ "musbry-midi",
+ "musbry-project",
  "rfd",
  "serde",
  "serde_json",
@@ -2288,17 +2288,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "openlab-core"
+name = "musbry-core"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "openlab-dsp",
+ "musbry-dsp",
  "serde",
  "uuid",
 ]
 
 [[package]]
-name = "openlab-dsp"
+name = "musbry-dsp"
 version = "0.0.1"
 dependencies = [
  "anyhow",
@@ -2306,7 +2306,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "openlab-engine"
+name = "musbry-engine"
 version = "0.0.1"
 dependencies = [
  "anyhow",
@@ -2314,10 +2314,10 @@ dependencies = [
  "cpal",
  "ebur128",
  "nnnoiseless",
- "openlab-core",
- "openlab-dsp",
- "openlab-project",
- "openlab-testkit",
+ "musbry-core",
+ "musbry-dsp",
+ "musbry-project",
+ "musbry-testkit",
  "rtrb",
  "rustfft",
  "serde",
@@ -2325,36 +2325,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "openlab-host"
+name = "musbry-host"
 version = "0.0.1"
 dependencies = [
  "anyhow",
  "clack-extensions",
  "clack-host",
  "libloading",
- "openlab-project",
+ "musbry-project",
  "tempfile",
  "vst3",
 ]
 
 [[package]]
-name = "openlab-midi"
+name = "musbry-midi"
 version = "0.0.1"
 dependencies = [
  "anyhow",
  "midly",
- "openlab-core",
+ "musbry-core",
  "tempfile",
 ]
 
 [[package]]
-name = "openlab-project"
+name = "musbry-project"
 version = "0.0.1"
 dependencies = [
  "anyhow",
  "hound",
- "openlab-core",
- "openlab-dsp",
+ "musbry-core",
+ "musbry-dsp",
  "serde",
  "serde_json",
  "tempfile",
@@ -2362,7 +2362,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "openlab-testkit"
+name = "musbry-testkit"
 version = "0.0.1"
 
 [[package]]
